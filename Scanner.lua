@@ -394,9 +394,9 @@ function ns.GetPlayerZoneId()
         if ok and z and z > 0 then
             if ZoneDB and ZoneDB.GetParentZoneId then
                 local pz = ZoneDB:GetParentZoneId(z)
-                if pz and pz > 0 then return pz end
+                if pz and pz > 0 then z = pz end
             end
-            return z
+            if ns.zones[z] then return z end
         end
     end
     if C_Map and C_Map.GetBestMapForUnit and ZoneDB and ZoneDB.GetAreaIdByUiMapId then
@@ -405,7 +405,31 @@ function ns.GetPlayerZoneId()
             local ok, z = pcall(ZoneDB.GetAreaIdByUiMapId, ZoneDB, uiMapId)
             if ok and z and z > 0 then
                 local pz = ZoneDB.GetParentZoneId and ZoneDB:GetParentZoneId(z)
-                return (pz and pz > 0) and pz or z
+                z = (pz and pz > 0) and pz or z
+                if ns.zones[z] then return z end
+            end
+        end
+    end
+    -- Fallback über aktuellen Zonennamen des Spielers (z. B. "Sümpfe des Elends")
+    if GetRealZoneText then
+        local rz = ns.norm(GetRealZoneText() or "")
+        if rz ~= "" then
+            for zId, zRec in pairs(ns.zones) do
+                if zRec.normName == rz then
+                    return zId
+                end
+            end
+        end
+    end
+    -- Letzter Fallback: aktuell geöffnete Karte im WorldMapFrame
+    if WorldMapFrame and WorldMapFrame:IsShown() and type(WorldMapFrame.GetMapID) == "function" and ZoneDB and ZoneDB.GetAreaIdByUiMapId then
+        local okM, mapId = pcall(WorldMapFrame.GetMapID, WorldMapFrame)
+        if okM and mapId then
+            local okZ, z = pcall(ZoneDB.GetAreaIdByUiMapId, ZoneDB, mapId)
+            if okZ and z and z > 0 then
+                local pz = ZoneDB.GetParentZoneId and ZoneDB:GetParentZoneId(z)
+                z = (pz and pz > 0) and pz or z
+                if ns.zones[z] then return z end
             end
         end
     end

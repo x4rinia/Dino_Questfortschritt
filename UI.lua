@@ -566,7 +566,7 @@ local function buildDropsWindow()
     dropsFrame = CreateFrame("Frame", "DinoQuestfortschrittDropsFrame", UIParent, BACKDROP)
     dropsFrame:SetSize(DROPS_W, DROPS_H)
     dropsFrame:SetPoint("CENTER", 60, -20)
-    dropsFrame:SetFrameStrata("DIALOG")
+    dropsFrame:SetFrameStrata("FULLSCREEN_DIALOG")
     dropsFrame:EnableMouse(true)
     dropsFrame:SetMovable(true)
     dropsFrame:SetClampedToScreen(true)
@@ -738,7 +738,7 @@ local function buildSettingsWindow()
     settingsFrame = CreateFrame("Frame", "DinoQuestfortschrittSettingsFrame", UIParent, BACKDROP)
     settingsFrame:SetSize(SET_W, SET_H)
     settingsFrame:SetPoint("CENTER", 80, 10)
-    settingsFrame:SetFrameStrata("DIALOG")
+    settingsFrame:SetFrameStrata("FULLSCREEN_DIALOG")
     settingsFrame:EnableMouse(true)
     settingsFrame:SetMovable(true)
     settingsFrame:SetClampedToScreen(true)
@@ -1084,7 +1084,7 @@ local function buildMainWindow()
     frame = CreateFrame("Frame", "DinoQuestfortschrittFrame", UIParent, BACKDROP)
     frame:SetSize(W, H)
     frame:SetPoint("CENTER")
-    frame:SetFrameStrata("HIGH")
+    frame:SetFrameStrata("DIALOG")
     frame:EnableMouse(true)
     frame:SetMovable(true)
     frame:SetClampedToScreen(true)
@@ -1274,7 +1274,29 @@ function ns.IsUIShown()
     return (frame and frame:IsShown()) or (dropsFrame and dropsFrame:IsShown()) or (settingsFrame and settingsFrame:IsShown())
 end
 
-function ns.JumpToZone(zoneId)
+-- Scrollt die linke Gebietsliste automatisch so, dass `zoneId` sichtbar und markiert in der Mitte steht
+local function scrollNavToZone(zoneId)
+    if not navScroll or not zoneId or #navItems == 0 then return end
+    local foundIdx
+    for i = 1, #navItems do
+        if navItems[i].kind == "zone" and navItems[i].zoneId == zoneId then
+            foundIdx = i
+            break
+        end
+    end
+    if not foundIdx then return end
+
+    local maxOffset = math.max(0, #navItems - NAV_NUM_ROWS)
+    local targetOffset = math.max(0, math.min(maxOffset, foundIdx - math.floor(NAV_NUM_ROWS / 2)))
+    FauxScrollFrame_SetOffset(navScroll, targetOffset)
+    local sb = _G[navScroll:GetName() .. "ScrollBar"]
+    if sb and sb.SetValue then
+        sb:SetValue(targetOffset * NAV_ROW_H)
+    end
+    updateNavList()
+end
+
+function ns.JumpToZone(zoneId, autoScrollNav)
     if not zoneId or not DinoQuestfortschrittDB then return end
     DinoQuestfortschrittDB.ui.selectedZone = zoneId
     DinoQuestfortschrittDB.ui.page = "zone"
@@ -1282,6 +1304,29 @@ function ns.JumpToZone(zoneId)
     if zRec then expandedCats[zRec.catId] = true end
     resetScroll(questScroll)
     ns.RefreshUI()
+    if autoScrollNav then
+        scrollNavToZone(zoneId)
+    end
+end
+
+-- Öffnet das Hauptfenster mit 1 Klick direkt im aktuellen Gebiet des Spielers (markiert & gescrollt!)
+function ns.OpenCurrentZone()
+    if not DinoQuestfortschrittDB then return end
+    if not frame then buildMainWindow() end
+    local cz = ns.GetPlayerZoneId()
+    if cz and ns.zones[cz] then
+        DinoQuestfortschrittDB.ui.selectedZone = cz
+        DinoQuestfortschrittDB.ui.page = "zone"
+        expandedCats[ns.zones[cz].catId] = true
+        resetScroll(questScroll)
+        frame:Show()
+        ns.RefreshUI()
+        scrollNavToZone(cz)
+    else
+        DinoQuestfortschrittDB.ui.page = "zone"
+        frame:Show()
+        ns.RefreshUI()
+    end
 end
 
 function ns.ToggleDropsWindow()

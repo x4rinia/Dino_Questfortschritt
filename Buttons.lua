@@ -130,9 +130,7 @@ function ns.SetupMinimapButton()
         if IsShiftKeyDown() and DinoQuestfortschrittDB and DinoQuestfortschrittDB.settings.showQuestDrops then
             ns.ShowUI("drops")
         elseif button == "RightButton" then
-            local cz = ns.GetPlayerZoneId()
-            ns.ShowUI("zone")
-            if cz then ns.JumpToZone(cz) end
+            if ns.OpenCurrentZone then ns.OpenCurrentZone() else ns.ShowUI("zone") end
         else
             ns.ToggleUI()
         end
@@ -164,9 +162,7 @@ end
 
 function DinoQuestfortschritt_OnCompartmentClick(_, button)
     if button == "RightButton" then
-        local cz = ns.GetPlayerZoneId()
-        ns.ShowUI("zone")
-        if cz then ns.JumpToZone(cz) end
+        if ns.OpenCurrentZone then ns.OpenCurrentZone() else ns.ShowUI("zone") end
     else
         ns.ToggleUI()
     end
@@ -180,32 +176,78 @@ function DinoQuestfortschritt_OnCompartmentLeave()
     GameTooltip:Hide()
 end
 
+local function anchorAndRaiseMapButton()
+    if not questLogBtn then return end
+    local host = WorldMapFrame or QuestLogFrame
+    if not host then return end
+
+    local bf  = WorldMapFrame and WorldMapFrame.BorderFrame
+    local mbf = WorldMapFrame and WorldMapFrame.MiniBorderFrame
+    local activeBorder = (mbf and mbf:IsShown() and mbf) or (bf and bf:IsShown() and bf) or bf or host
+
+    local maxMin = (activeBorder and activeBorder.MaximizeMinimizeFrame)
+        or (WorldMapFrame and WorldMapFrame.MaximizeMinimizeFrame)
+        or (bf and bf.MaximizeMinimizeFrame)
+    local closeBtn = (activeBorder and activeBorder.CloseButton)
+        or (WorldMapFrame and WorldMapFrame.CloseButton)
+        or WorldMapFrameCloseButton
+
+    -- Höchstes FrameLevel aller Titelleisten-/NineSlice-Ebenen ermitteln, damit der Button garantiert VOR der dunklen Leiste liegt!
+    local topLevel = 580
+    local strata = "HIGH"
+    for _, f in ipairs({
+        host, activeBorder, bf, mbf,
+        bf and bf.NineSlice, bf and bf.TitleContainer,
+        mbf and mbf.NineSlice, mbf and mbf.TitleContainer,
+        maxMin, closeBtn,
+    }) do
+        if f and type(f.GetFrameLevel) == "function" then
+            local ok, lvl = pcall(f.GetFrameLevel, f)
+            if ok and type(lvl) == "number" and lvl > topLevel then
+                topLevel = lvl
+            end
+        end
+    end
+    if closeBtn and type(closeBtn.GetFrameStrata) == "function" then
+        local ok, st = pcall(closeBtn.GetFrameStrata, closeBtn)
+        if ok and st then strata = st end
+    elseif maxMin and type(maxMin.GetFrameStrata) == "function" then
+        local ok, st = pcall(maxMin.GetFrameStrata, maxMin)
+        if ok and st then strata = st end
+    end
+
+    questLogBtn:SetFrameStrata(strata)
+    questLogBtn:SetFrameLevel(math.min(9900, topLevel + 25))
+    questLogBtn:ClearAllPoints()
+    if maxMin then
+        questLogBtn:SetPoint("RIGHT", maxMin, "LEFT", -6, 0)
+    elseif closeBtn then
+        questLogBtn:SetPoint("RIGHT", closeBtn, "LEFT", -28, 0)
+    else
+        questLogBtn:SetPoint("TOPRIGHT", activeBorder, "TOPRIGHT", -52, -3)
+    end
+end
+
 function ns.UpdateMapButtons()
     if not questLogBtn then return end
     local show = DinoQuestfortschrittDB and DinoQuestfortschrittDB.settings and DinoQuestfortschrittDB.settings.showMapButton
     questLogBtn:SetShown(show and true or false)
+    if show then
+        anchorAndRaiseMapButton()
+    end
 end
 
 function ns.SetupMapButtons()
-    if questLogBtn then return end
-    local border = (WorldMapFrame and WorldMapFrame.BorderFrame) or WorldMapFrame or QuestLogFrame
-    if not border then return end
+    if questLogBtn then
+        anchorAndRaiseMapButton()
+        return
+    end
+    local host = WorldMapFrame or QuestLogFrame
+    if not host then return end
 
-    local b = CreateFrame("Button", "DinoQuestfortschrittQuestLogBtn", border, "UIPanelButtonTemplate")
+    local b = CreateFrame("Button", "DinoQuestfortschrittQuestLogBtn", host, "UIPanelButtonTemplate")
     questLogBtn = b
     b:SetSize(112, 18)
-    b:SetFrameLevel((border:GetFrameLevel() or 1) + 10)
-
-    -- Direkt oben in die Titelleiste links neben den Maximieren-/Schließen-Button setzen (verdeckt weder Suche noch Questzähler!)
-    local maxMin = WorldMapFrame and WorldMapFrame.BorderFrame and WorldMapFrame.BorderFrame.MaximizeMinimizeFrame
-    local closeBtn = (WorldMapFrame and WorldMapFrame.BorderFrame and WorldMapFrame.BorderFrame.CloseButton) or WorldMapFrameCloseButton
-    if maxMin then
-        b:SetPoint("RIGHT", maxMin, "LEFT", -6, 0)
-    elseif closeBtn then
-        b:SetPoint("RIGHT", closeBtn, "LEFT", -28, 0)
-    else
-        b:SetPoint("TOPRIGHT", border, "TOPRIGHT", -52, -3)
-    end
 
     local ico = b:CreateTexture(nil, "ARTWORK")
     ico:SetSize(13, 13)
@@ -214,10 +256,42 @@ function ns.SetupMapButtons()
     ico:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     b:SetText("   Fortschritt")
 
-    b:SetScript("OnClick", function() ns.ToggleUI() end)
-    b:SetScript("OnEnter", function(self) showMinimapTooltip(self) end)
+    -- 1 Klick öffnet direkt die Gebietsansicht und markiert + scrollt auf das aktuelle Gebiet des Spielers!
+    b:SetScript("OnClick", function()
+        if ns.OpenCurrentZone then
+            ns.OpenCurrentZone()
+        else
+            ns.ToggleUI("zone")
+        end
+    end)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
+        GameTooltip:SetText("Dino's Questfortschritt", 0, 0.85, 1)
+        local cz = ns.GetPlayerZoneId and ns.GetPlayerZoneId()
+        local zRec = cz and ns.zones and ns.zones[cz]
+        if zRec and ns.scannerReady then
+            local s = ns.GetFactionSummary(ns.GetViewFaction())
+            local zs = s and s.byZone and s.byZone[cz]
+            if zs and zs.total > 0 then
+                GameTooltip:AddLine(string.format("%s: %d / %d Quests (%s)", zRec.name, zs.done, zs.total, ns.FormatPercent(zs.done, zs.total)), 1, 0.82, 0)
+            end
+        end
+        GameTooltip:AddLine("Klicken, um direkt dein aktuelles Gebiet zu öffnen.", 1, 1, 1)
+        GameTooltip:Show()
+    end)
     b:SetScript("OnLeave", GameTooltip_Hide)
 
+    if host.HookScript then
+        host:HookScript("OnShow", function()
+            anchorAndRaiseMapButton()
+            ns.UpdateMapButtons()
+        end)
+    end
+    if WorldMapFrame and hooksecurefunc and type(WorldMapFrame.SynchronizeDisplayState) == "function" then
+        pcall(hooksecurefunc, WorldMapFrame, "SynchronizeDisplayState", anchorAndRaiseMapButton)
+    end
+
+    anchorAndRaiseMapButton()
     ns.UpdateMapButtons()
 end
 

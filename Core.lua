@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.2.1"
+ns.VERSION = "1.2.2"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 
@@ -478,9 +478,12 @@ ev:SetScript("OnEvent", function(_, event, arg1)
             hookQuestieWhenAvailable()
         elseif arg1 == "Questie" then
             hookQuestieWhenAvailable()
+        elseif arg1 == "Blizzard_WorldMap" then
+            if ns.SetupMapButtons then ns.SetupMapButtons() end
         end
     elseif event == "PLAYER_ENTERING_WORLD" then
         ns.UpdatePlayerInfo()
+        if ns.SetupMapButtons then ns.SetupMapButtons() end
         hookQuestieWhenAvailable()
         ns.After(1.5, function()
             ns.SyncCompletedQuests()
