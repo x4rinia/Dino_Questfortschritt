@@ -1,52 +1,40 @@
-# 🦖 Dino's Questfortschritt (`Dino_Questfortschritt`)
+# 🦖 Dino's Questfortschritt
 
-**by X4rinia und Dino** · *Quest-Erfolgsfenster für WoW Forever (auf Basis von Questie)*
+**by X4rinia und Dino** · *Quest-Fortschritt für WoW Forever*
 
-**Dino's Questfortschritt** zeigt dir in einem schlichten **Erfolgsfenster-Design**, wie viel Prozent der Quests du in **WoW Forever** bereits abgeschlossen hast – getrennt nach **Allianz** und **Horde**, mit **100%-Gebietsprüfung**, fehlenden Quests, **PvP-Filter** und einem separaten **Quest-Drops**-Fenster.
-
----
-
-## ⚠️ Voraussetzung (Abhängigkeit)
-
-Dieses Addon benötigt **Questie** (sowie `QuestieDB` für WoW Forever).
-In der `Dino_Questfortschritt.toc` ist diese Abhängigkeit fest über `## Dependencies: Questie` (`RequiredDeps`) hinterlegt. Questie selbst wird durch dieses Addon **nicht verändert** – alle Daten werden ausschließlich lesend genutzt.
+**Dino's Questfortschritt** zeigt dir übersichtlich im Stil eines Erfolgsfensters, wie viel Prozent der Quests du in **WoW Forever** bereits erledigt hast und welche Quests dir in den einzelnen Gebieten noch für die **100%** fehlen.
 
 ---
 
-## 📦 Installation über WoWUp (Empfohlen)
+## ⚠️ Voraussetzung
 
-1. Stelle sicher, dass **Questie** installiert und aktiviert ist.
-2. Öffne die **WoWUp**-App.
-3. Klicke auf **Addons holen** → **Von URL installieren** (*Install from URL*).
-4. Füge folgende GitHub-URL ein:
+Dieses Addon benötigt **Questie** (Ordnername: `Questie` / `QuestieDB`).
+
+---
+
+## 📦 Installation über WoWUp
+
+1. Stelle sicher, dass **Questie** installiert ist.
+2. Öffne **WoWUp** → **Addons holen** → **Von URL installieren**.
+3. Füge folgende URL ein:
    ```text
    https://github.com/x4rinia/Dino_Questfortschritt
    ```
-5. Klicke auf **Installieren**. WoWUp lädt automatisch das neueste Release herunter und hält das Addon aktuell.
+4. Klicke auf **Installieren**.
 
 ---
 
-## ✨ Features
+## ✨ Funktionen
 
-- **Schlichtes Erfolgsfenster & 1 Fraktionsbalken:**
-  - Oben wird genau **1 Gesamt-Fortschrittsbalken** für deine gewählte Fraktion (**Allianz** oder **Horde**, umschaltbar in den Einstellungen) angezeigt.
-  - Links stehen übersichtlich die **Gesamtübersicht** sowie die aufklappbaren Kontinente & Gebiete (*Östliche Königreiche*, *Kalimdor*, *Die Insel Zephras*, *Dungeons & Schlachtzüge* usw.).
-- **Speziell für WoW Forever & Rassen-Erkennung:**
-  - Enthält alle Classic- und neuen **WoW-Forever-Gebiete** (*Flussauen / Riverglades*, *Shen'dralas*, *Die Insel Zephras* sowie alle neuen Forever-Dungeons).
-  - Erkennt automatisch deine gespielte **Rasse**, sodass rassenspezifische Startquests gezählt, fremde Rassenquests aber ausgeblendet werden.
-  - **Klassenquests**, **Handwerks-/Berufequests** sowie **Stoffspenden & wiederholbare Abgabequests** sind komplett ausgeklammert, damit jedes Gebiet sauber **100%** erreichen kann.
-- **Eigene Extra-Fenster für Quest-Drops & Einstellungen:**
-  - **Quest-Drops:** Eigenes Fenster für *Starter-Drops* (Items, die beim Aufheben eine Quest starten) und *Sammel-Drops* inklusive Gegnern, Koordinaten und Dropchancen aus Questie.
-  - **Einstellungen:** Eigenes Fenster zum Umschalten zwischen Allianz/Horde, Ausblenden von **PvP- & Schlachtfeld-Quests** sowie Aktivieren/Ausblenden der Quest-Drops.
-- **3 Schriftgrößen (`A-` / `A` / `A+`)** & eigenes **Türkis-Dino-Logo** an der Minimap.
+- **Gesamtfortschritt (Allianz & Horde getrennt):** Zeigt deinen gesamten Quest-Fortschritt in Prozent für deine Fraktion (angepasst an dein gespieltes Volk).
+- **100%-Gebiets-Check:** Übersicht aller Kontinente, Zonen und Dungeons in WoW Forever – inklusive Anzeige, ob die **100%** erreicht sind und welche Quests noch offen sind.
+- **Quest-Drops:** Eigenes Fenster für Quest-Starter-Drops und Sammelgegenstände mit Gegnern, Fundorten und Dropchancen.
+- **Einstellungen:** PvP-Quests optional ausblendbar, Quest-Drops ein-/ausschaltbar und 3 wählbare Schriftgrößen.
 
 ---
 
 ## 🎮 Öffnen im Spiel
 
-- **Chat-Befehle:** `/dqf`, `/dinoquest` oder `/questfortschritt`
-  - `/dqf drops` – Quest-Drops-Fenster öffnen
-  - `/dqf settings` – Einstellungen öffnen
-  - `/dqf pvp` – PvP-Quests ein-/ausblenden
-- **Minimap-Button:** Frei verschiebbarer Türkis-Dino am Minimap-Rand (Linksklick: Hauptfenster, Rechtsklick: Aktuelles Gebiet, Shift+Klick: Quest-Drops)
-- **Questlog:** Direkt-Button **`Fortschritt`** oben rechts am Questlog
+- **Minimap-Button:** Linksklick öffnet das Hauptfenster, Rechtsklick springt zum aktuellen Gebiet, Shift+Klick öffnet die Quest-Drops.
+- **Questlog:** Direkt-Button **`Fortschritt`** oben am Questlog.
+- **Chat-Befehle:** `/dqf` (sowie `/dqf drops` und `/dqf settings`).
