@@ -1,0 +1,24 @@
+## Interface: 120001, 16001, 120000, 16000, 11508, 110005, 110000, 11200
+## Title: Dino's Questfortschritt 1.2.0 |cff00d8ff(by X4rinia und Dino)|r
+## Notes: Quest-Erfolgsfenster für WoW Forever (Allianz & Horde getrennt, Rassen-Erkennung, ohne Klassen-/Handwerks-/Wiederholungsquests): Gesamtfortschritt, 100%-Gebiets-Check, PvP-Filter & Quest-Drops. Benötigt Questie.
+## Notes-deDE: Quest-Erfolgsfenster für WoW Forever (Allianz & Horde getrennt, Rassen-Erkennung, ohne Klassen-/Handwerks-/Wiederholungsquests): Gesamtfortschritt, 100%-Gebiets-Check, PvP-Filter & Quest-Drops. Benötigt Questie.
+## Notes-enUS: Achievement-style quest progress tracker for WoW Forever (Alliance & Horde separated, race-aware, excludes class/profession/repeatable quests): overall %, 100% zone check, PvP filter & Quest Drops. Requires Questie.
+## Author: X4rinia und Dino
+## Version: 1.2.0
+## Dependencies: Questie
+## RequiredDeps: Questie
+## OptionalDeps: QuestieDB
+## SavedVariables: DinoQuestfortschrittDB
+## IconTexture: Interface\AddOns\Dino_Questfortschritt\Media\dino
+## AddonCompartmentFunc: DinoQuestfortschritt_OnCompartmentClick
+## AddonCompartmentFuncOnEnter: DinoQuestfortschritt_OnCompartmentEnter
+## AddonCompartmentFuncOnLeave: DinoQuestfortschritt_OnCompartmentLeave
+## Category: Quests
+## Category-deDE: Quests
+## X-Category: Quests, Achievements
+## X-Website: https://github.com/x4rinia/Dino_Questfortschritt
+
+Core.lua
+Scanner.lua
+UI.lua
+Buttons.lua

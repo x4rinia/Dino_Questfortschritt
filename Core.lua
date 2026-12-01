@@ -1,0 +1,504 @@
+-- Dino_Questfortschritt · Kern: Speicher (Allianz & Horde getrennt), Rassen-/Klassenerkennung & WoW-Forever-Sync
+-- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
+local ADDON, ns = ...
+ns.ADDON = ADDON
+ns.VERSION = "1.2.0"
+ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
+ns.DINO_ICON = ns.MEDIA .. "dino"
+
+-- Echte WoW-Textur-Icons (keine fehlenden Unicode-Zeichen)
+ns.CHECK         = "|TInterface\\RaidFrame\\ReadyCheck-Ready:14:14:0:0|t"
+ns.CROSS         = "|TInterface\\RaidFrame\\ReadyCheck-NotReady:14:14:0:0|t"
+ns.ACTIVE_ICON   = "|TInterface\\RaidFrame\\ReadyCheck-Waiting:14:14:0:0|t"
+ns.CHECK_SMALL   = "|TInterface\\RaidFrame\\ReadyCheck-Ready:12:12:0:0|t"
+ns.CROSS_SMALL   = "|TInterface\\RaidFrame\\ReadyCheck-NotReady:12:12:0:0|t"
+ns.ICON_ALLIANCE = "|TInterface\\TargetingFrame\\UI-PVP-Alliance:16:16:0:0:64:64:0:38:0:38|t"
+ns.ICON_HORDE    = "|TInterface\\TargetingFrame\\UI-PVP-Horde:16:16:0:0:64:64:0:38:0:38|t"
+ns.TROPHY_ICON   = "Interface\\Icons\\INV_Misc_Trophy_Argent"
+ns.ICON_TROPHY   = "|TInterface\\Icons\\INV_Misc_Trophy_Argent:13:13:0:0:64:64:5:59:5:59|t"
+ns.ICON_DROPS    = "|TInterface\\GossipFrame\\AvailableQuestIcon:13:13:0:0|t"
+ns.ICON_GEAR     = "|TInterface\\Buttons\\UI-OptionsButton:14:14:0:0|t"
+ns.ICON_DOT      = "|TInterface\\Common\\Indicator-Gray:10:10:0:0|t"
+
+-- Farbkonstanten
+ns.GREEN        = "|cff33ff66"
+ns.RED          = "|cffff5555"
+ns.CYAN         = "|cff00d8ff"
+ns.GOLD         = "|cffffd100"
+ns.GREY         = "|cff9d9d9d"
+ns.ORANGE       = "|cffff9933"
+ns.ALLIANCE_HEX = "|cff4da6ff"
+ns.HORDE_HEX    = "|cffff4d4d"
+
+function ns.Print(msg)
+    if DEFAULT_CHAT_FRAME then
+        DEFAULT_CHAT_FRAME:AddMessage("|cff00d8ffDino's Questfortschritt|r: " .. tostring(msg))
+    end
+end
+
+function ns.After(sec, fn)
+    if C_Timer and C_Timer.After then
+        C_Timer.After(sec, fn)
+    else
+        fn()
+    end
+end
+
+-- ------------------------------------------------------------------ Text-Normalisierung für Suche (DE/EN)
+local ACCENTS = {
+    ["ä"] = "a", ["ö"] = "o", ["ü"] = "u", ["Ä"] = "a", ["Ö"] = "o", ["Ü"] = "u", ["ß"] = "ss",
+    ["á"] = "a", ["à"] = "a", ["â"] = "a", ["é"] = "e", ["è"] = "e", ["ê"] = "e", ["ë"] = "e",
+    ["í"] = "i", ["ì"] = "i", ["î"] = "i", ["ï"] = "i", ["ó"] = "o", ["ò"] = "o", ["ô"] = "o",
+    ["ú"] = "u", ["ù"] = "u", ["û"] = "u", ["ñ"] = "n", ["ç"] = "c", ["É"] = "e", ["À"] = "a",
+    ["’"] = "'", ["´"] = "'", ["`"] = "'",
+}
+
+function ns.norm(s)
+    if type(s) ~= "string" then return "" end
+    s = s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    s = s:gsub("[%z\1-\127\194-\244][\128-\191]*", function(c) return ACCENTS[c] or c end)
+    s = s:lower():gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
+    return s
+end
+
+-- 64-Bit-sicherer Bitmasken-Check (wichtig für WoW Forever Skyborne-Bits 2^32 und 2^33!)
+function ns.HasBit(mask, bitVal)
+    if not mask or mask <= 0 or not bitVal or bitVal <= 0 then
+        return false
+    end
+    return (mask % (bitVal * 2)) >= bitVal
+end
+
+-- Fallback-Rassenmasken (falls LibQuestieDB beim allerersten Event noch lädt, inkl. Forever Skyborne 95/96)
+local FALLBACK_RACE_MASK_BY_ID = {
+    [1]  = 1,          -- Mensch
+    [2]  = 2,          -- Orc
+    [3]  = 4,          -- Zwerg
+    [4]  = 8,          -- Nachtelf
+    [5]  = 16,         -- Untoter
+    [6]  = 32,         -- Tauren
+    [7]  = 64,         -- Gnom
+    [8]  = 128,        -- Troll
+    [9]  = 256,        -- Goblin
+    [10] = 512,        -- Blutelf
+    [11] = 1024,       -- Draenei
+    [22] = 2097152,    -- Worgen
+    [24] = 8388608,    -- Pandaren
+    [25] = 16777216,   -- Pandaren (Allianz)
+    [26] = 33554432,   -- Pandaren (Horde)
+    [95] = 4294967296, -- Skyborne (Allianz, WoW Forever)
+    [96] = 8589934592, -- Skyborne (Horde, WoW Forever)
+}
+
+function ns.GetItemIconSafe(itemId)
+    if not itemId or itemId <= 0 then
+        return "Interface\\Icons\\INV_Misc_QuestionMark"
+    end
+    if C_Item and C_Item.GetItemIconByID then
+        local ok, ic = pcall(C_Item.GetItemIconByID, itemId)
+        if ok and ic then return ic end
+    end
+    if GetItemIcon then
+        local ok, ic = pcall(GetItemIcon, itemId)
+        if ok and ic then return ic end
+    end
+    return "Interface\\Icons\\INV_Misc_QuestionMark"
+end
+
+function ns.FormatPercent(done, total)
+    if not total or total <= 0 then return "0.0%" end
+    if done >= total then return "100%" end
+    local pct = (done * 100) / total
+    if pct > 99.9 and done < total then
+        pct = 99.9
+    end
+    return string.format("%.1f%%", pct)
+end
+
+function ns.GetFactionLabel(faction)
+    if faction == "Alliance" then
+        return ns.ALLIANCE_HEX .. "Allianz|r"
+    elseif faction == "Horde" then
+        return ns.HORDE_HEX .. "Horde|r"
+    end
+    return ns.GOLD .. "Beide|r"
+end
+
+-- ------------------------------------------------------------------ Gespeicherte Daten (Accountweit, Fraktionen getrennt!)
+local DEFAULTS = {
+    version = 3,
+    factions = {
+        Alliance = {
+            completed     = {},
+            lastRaceMask  = 0,
+            lastClassMask = 0,
+            lastRaceName  = "",
+            lastClassName = "",
+        },
+        Horde = {
+            completed     = {},
+            lastRaceMask  = 0,
+            lastClassMask = 0,
+            lastRaceName  = "",
+            lastClassName = "",
+        },
+    },
+    chars = {}, -- [Name-Realm] = { name, realm, faction, race, raceMask, class, classMask, level, lastSync, completed = {} }
+    settings = {
+        hidePvP              = false, -- PvP- & Schlachtfeld-Quests ausblenden
+        showQuestDrops       = true,  -- Quest-Drops-Button & Extra-Fenster aktivieren
+        hideRepeatable       = true,  -- Endlos wiederholbare Ruf-/Abgabe-Quests & Dailies ausblenden
+        hideEvents           = true,  -- Saisonale Feiertags-/Weltevent-Quests ausblenden
+        countExclusiveAsDone = true,  -- Durch Alternativwahl / Folgequest gesperrte Quests für 100% mitzählen
+        onlyCurrentChar      = false, -- Nur aktuellen Charakter statt Fraktions-Sammlung werten
+        showMapButton        = true,  -- Schnellbutton am Questlog anzeigen
+        fontSize             = 2,     -- 1 = Klein, 2 = Normal, 3 = Groß
+    },
+    minimap = {
+        angle = 222,
+        hide  = false,
+    },
+    ui = {
+        page         = "summary", -- "summary" | "zone"
+        viewFaction  = nil,       -- "Alliance" | "Horde" (Wechsel erfolgt in den Einstellungen)
+        selectedZone = nil,
+        questFilter  = "missing", -- "missing" | "all" | "completed"
+        dropMode     = "starter", -- "starter" | "objective" | "all"
+        dropFilter   = "missing", -- "all" | "missing" | "completed"
+    },
+}
+
+local function applyDefaults(target, defaults)
+    for k, v in pairs(defaults) do
+        if target[k] == nil then
+            if type(v) == "table" then
+                local copy = {}
+                applyDefaults(copy, v)
+                target[k] = copy
+            else
+                target[k] = v
+            end
+        elseif type(v) == "table" and type(target[k]) == "table" then
+            applyDefaults(target[k], v)
+        end
+    end
+end
+
+-- Laufzeit-Infos zum aktuellen Spieler (inkl. Rasse & Klasse!)
+ns.playerKey       = nil
+ns.playerFaction   = "Alliance"
+ns.playerRaceName  = ""
+ns.playerClassName = ""
+ns.playerRaceMask  = 0
+ns.playerClassMask = 0
+ns.activeQuestLog  = {} -- [questId] = true
+
+function ns.UpdatePlayerInfo()
+    local name = UnitName("player") or "Unknown"
+    local realm = GetRealmName and GetRealmName() or "Realm"
+    ns.playerKey = name .. "-" .. realm
+
+    local fac = UnitFactionGroup and UnitFactionGroup("player")
+    if fac == "Alliance" or fac == "Horde" then
+        ns.playerFaction = fac
+    end
+
+    local raceName, _, raceId = UnitRace("player")
+    ns.playerRaceName = raceName or ""
+    if LibQuestieDB and LibQuestieDB.Enum and LibQuestieDB.Enum.raceMaskById and raceId then
+        ns.playerRaceMask = LibQuestieDB.Enum.raceMaskById[raceId] or FALLBACK_RACE_MASK_BY_ID[raceId] or 0
+    elseif raceId then
+        ns.playerRaceMask = FALLBACK_RACE_MASK_BY_ID[raceId] or 0
+    end
+
+    local className, classFile, classId = UnitClass("player")
+    ns.playerClassName = className or classFile or ""
+    if classId and classId > 0 then
+        ns.playerClassMask = 2 ^ (classId - 1)
+    end
+
+    if DinoQuestfortschrittDB then
+        if DinoQuestfortschrittDB.ui.viewFaction ~= "Alliance" and DinoQuestfortschrittDB.ui.viewFaction ~= "Horde" then
+            DinoQuestfortschrittDB.ui.viewFaction = ns.playerFaction
+        end
+
+        if fac == "Alliance" or fac == "Horde" then
+            local chars = DinoQuestfortschrittDB.chars
+            local rec = chars[ns.playerKey]
+            if not rec then
+                rec = { completed = {} }
+                chars[ns.playerKey] = rec
+            end
+            rec.name      = name
+            rec.realm     = realm
+            rec.faction   = fac
+            rec.race      = ns.playerRaceName
+            rec.raceMask  = ns.playerRaceMask
+            rec.class     = ns.playerClassName
+            rec.classMask = ns.playerClassMask
+            rec.level     = UnitLevel("player") or 1
+            rec.completed = rec.completed or {}
+
+            -- Zuletzt gespielte Rasse & Klasse dieser Fraktion merken (auch wenn man später die Fraktionsansicht wechselt)
+            local fStore = DinoQuestfortschrittDB.factions[fac]
+            if fStore then
+                if ns.playerRaceMask > 0 then
+                    fStore.lastRaceMask = ns.playerRaceMask
+                    fStore.lastRaceName = ns.playerRaceName
+                end
+                if ns.playerClassMask > 0 then
+                    fStore.lastClassMask = ns.playerClassMask
+                    fStore.lastClassName = ns.playerClassName
+                end
+            end
+        end
+    end
+end
+
+-- Liefert Rassenmaske, Klassenmaske & Anzeige-Text für die aktuell betrachtete Fraktion
+function ns.GetActiveRaceClassForFaction(faction)
+    faction = faction or ns.GetViewFaction()
+    if faction == ns.playerFaction and ns.playerRaceMask > 0 and ns.playerClassMask > 0 then
+        return ns.playerRaceMask, ns.playerClassMask, ns.playerRaceName, ns.playerClassName
+    end
+    local fStore = DinoQuestfortschrittDB and DinoQuestfortschrittDB.factions and DinoQuestfortschrittDB.factions[faction]
+    if fStore and (fStore.lastRaceMask or 0) > 0 then
+        return fStore.lastRaceMask or 0, fStore.lastClassMask or 0, fStore.lastRaceName or "", fStore.lastClassName or ""
+    end
+    return 0, 0, "", ""
+end
+
+function ns.GetViewFaction()
+    local db = DinoQuestfortschrittDB
+    local vf = db and db.ui and db.ui.viewFaction
+    if vf == "Alliance" or vf == "Horde" then
+        return vf
+    end
+    return ns.playerFaction or "Alliance"
+end
+
+function ns.SetViewFaction(faction)
+    if faction ~= "Alliance" and faction ~= "Horde" then return end
+    if DinoQuestfortschrittDB and DinoQuestfortschrittDB.ui then
+        DinoQuestfortschrittDB.ui.viewFaction = faction
+    end
+    if ns.InvalidateStats then ns.InvalidateStats() end
+    if ns.RefreshUI then ns.RefreshUI() end
+    if ns.UpdateMinimapTooltip then ns.UpdateMinimapTooltip() end
+end
+
+function ns.ScanActiveQuestLog()
+    wipe(ns.activeQuestLog)
+    if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
+        local num = C_QuestLog.GetNumQuestLogEntries() or 0
+        for i = 1, num do
+            local info = C_QuestLog.GetInfo(i)
+            if info and not info.isHeader and info.questID and info.questID > 0 then
+                ns.activeQuestLog[info.questID] = true
+            end
+        end
+    elseif GetNumQuestLogEntries and GetQuestLogTitle then
+        local num = GetNumQuestLogEntries() or 0
+        for i = 1, num do
+            local _, _, _, isHeader, _, _, _, questID = GetQuestLogTitle(i)
+            if not isHeader and questID and questID > 0 then
+                ns.activeQuestLog[questID] = true
+            end
+        end
+    end
+end
+
+function ns.SyncCompletedQuests(singleQuestId)
+    if not DinoQuestfortschrittDB then return 0 end
+    ns.UpdatePlayerInfo()
+    ns.ScanActiveQuestLog()
+
+    local fac = UnitFactionGroup and UnitFactionGroup("player")
+    if fac ~= "Alliance" and fac ~= "Horde" then
+        return 0
+    end
+
+    local charRec = DinoQuestfortschrittDB.chars[ns.playerKey]
+    local facPool = DinoQuestfortschrittDB.factions[fac] and DinoQuestfortschrittDB.factions[fac].completed
+    if not charRec or not facPool then return 0 end
+    local charComp = charRec.completed
+
+    local added = 0
+    local function markDone(qid)
+        if type(qid) == "number" and qid > 0 then
+            if not charComp[qid] then
+                charComp[qid] = true
+                added = added + 1
+            end
+            if not facPool[qid] then
+                facPool[qid] = true
+            end
+        end
+    end
+
+    if singleQuestId then
+        markDone(singleQuestId)
+    end
+
+    if C_QuestLog and C_QuestLog.GetAllCompletedQuestIDs then
+        local ok, list = pcall(C_QuestLog.GetAllCompletedQuestIDs)
+        if ok and type(list) == "table" then
+            for i = 1, #list do
+                markDone(list[i])
+            end
+        end
+    elseif GetQuestsCompleted then
+        local ok, tbl = pcall(GetQuestsCompleted)
+        if ok and type(tbl) == "table" then
+            for qid, done in pairs(tbl) do
+                if done then markDone(qid) end
+            end
+        end
+    end
+
+    if Questie and Questie.db and Questie.db.char and type(Questie.db.char.complete) == "table" then
+        for qid, done in pairs(Questie.db.char.complete) do
+            if done == true and not ns.activeQuestLog[qid] then
+                markDone(qid)
+            end
+        end
+    end
+
+    charRec.lastSync = time and time() or 0
+    charRec.level = UnitLevel("player") or charRec.level or 1
+
+    if added > 0 and ns.InvalidateStats then
+        ns.InvalidateStats()
+    end
+    return added
+end
+
+function ns.GetCompletionTable(faction)
+    local db = DinoQuestfortschrittDB
+    if not db then return {} end
+    faction = faction or ns.GetViewFaction()
+    if db.settings.onlyCurrentChar then
+        local charRec = ns.playerKey and db.chars[ns.playerKey]
+        if charRec and charRec.faction == faction then
+            return charRec.completed or {}
+        end
+        return {}
+    end
+    return (db.factions[faction] and db.factions[faction].completed) or {}
+end
+
+function ns.TryInsertQuestLink(questId, questName, questLevel)
+    if not ChatEdit_GetActiveWindow or not ChatEdit_GetActiveWindow() then
+        return false
+    end
+    if QuestieLoader then
+        local ok, QuestieLink = pcall(QuestieLoader.ImportModule, QuestieLoader, "QuestieLink")
+        if ok and QuestieLink and QuestieLink.GetQuestLinkStringById then
+            local ok2, link = pcall(QuestieLink.GetQuestLinkStringById, questId)
+            if ok2 and type(link) == "string" and link ~= "" then
+                ChatEdit_InsertLink(link)
+                return true
+            end
+        end
+    end
+    ChatEdit_InsertLink(string.format("[%s (%d) #%d]", tostring(questName or "Quest"), tonumber(questLevel) or 0, questId))
+    return true
+end
+
+function ns.TryInsertItemLink(itemId, itemName)
+    if not ChatEdit_GetActiveWindow or not ChatEdit_GetActiveWindow() then
+        return false
+    end
+    local link
+    if C_Item and C_Item.GetItemInfo then
+        local _, itemLink = C_Item.GetItemInfo(itemId)
+        link = itemLink
+    elseif GetItemInfo then
+        local _, itemLink = GetItemInfo(itemId)
+        link = itemLink
+    end
+    if link then
+        ChatEdit_InsertLink(link)
+        return true
+    end
+    ChatEdit_InsertLink(string.format("[%s (Item #%d)]", tostring(itemName or "Item"), itemId))
+    return true
+end
+
+-- ------------------------------------------------------------------ Event-Frame & Questie-Ready-Hook
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("ADDON_LOADED")
+ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+ev:RegisterEvent("QUEST_TURNED_IN")
+ev:RegisterEvent("QUEST_REMOVED")
+ev:RegisterEvent("QUEST_LOG_UPDATE")
+
+local questieHooked = false
+local syncPending = false
+
+local function scheduleRefresh(delay)
+    if syncPending then return end
+    syncPending = true
+    ns.After(delay or 0.6, function()
+        syncPending = false
+        ns.SyncCompletedQuests()
+        if ns.InvalidateStats then ns.InvalidateStats() end
+        if ns.RefreshUI then ns.RefreshUI() end
+        if ns.UpdateMinimapTooltip then ns.UpdateMinimapTooltip() end
+    end)
+end
+
+local function hookQuestieWhenAvailable()
+    if questieHooked then return end
+    if Questie and Questie.API and type(Questie.API.RegisterOnReady) == "function" then
+        questieHooked = true
+        Questie.API.RegisterOnReady(function()
+            ns.UpdatePlayerInfo()
+            ns.SyncCompletedQuests()
+            if ns.StartScanner then
+                ns.StartScanner()
+            end
+        end)
+        if type(Questie.API.RegisterForQuestUpdates) == "function" then
+            Questie.API.RegisterForQuestUpdates(function()
+                scheduleRefresh(0.5)
+            end)
+        end
+    end
+end
+
+ev:SetScript("OnEvent", function(_, event, arg1)
+    if event == "ADDON_LOADED" then
+        if arg1 == ADDON then
+            DinoQuestfortschrittDB = DinoQuestfortschrittDB or {}
+            applyDefaults(DinoQuestfortschrittDB, DEFAULTS)
+            ns.UpdatePlayerInfo()
+            if ns.SetupMinimapButton then ns.SetupMinimapButton() end
+            if ns.SetupMapButtons then ns.SetupMapButtons() end
+            hookQuestieWhenAvailable()
+        elseif arg1 == "Questie" then
+            hookQuestieWhenAvailable()
+        end
+    elseif event == "PLAYER_ENTERING_WORLD" then
+        ns.UpdatePlayerInfo()
+        hookQuestieWhenAvailable()
+        ns.After(1.5, function()
+            ns.SyncCompletedQuests()
+            if ns.InvalidateStats then ns.InvalidateStats() end
+            if ns.RefreshUI then ns.RefreshUI() end
+        end)
+        ns.After(4.0, function()
+            if not ns.scannerStarted and not ns.scannerReady and QuestieLoader then
+                if ns.StartScanner then ns.StartScanner() end
+            end
+        end)
+    elseif event == "QUEST_TURNED_IN" then
+        local qid = tonumber(arg1)
+        if qid then
+            ns.SyncCompletedQuests(qid)
+        end
+        scheduleRefresh(1.1)
+    elseif event == "QUEST_REMOVED" or event == "QUEST_LOG_UPDATE" then
+        scheduleRefresh(0.8)
+    end
+end)

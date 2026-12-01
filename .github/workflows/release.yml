@@ -1,0 +1,32 @@
+name: Build & Publish WowUp Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Package AddOn for WowUp
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          STAGE="dist/Dino_Questfortschritt"
+          mkdir -p "$STAGE/Media"
+          cp Dino_Questfortschritt.toc Core.lua Scanner.lua UI.lua Buttons.lua README.md "$STAGE/"
+          cp Media/dino.tga "$STAGE/Media/"
+          (cd dist && zip -r "../Dino_Questfortschritt-${TAG}.zip" Dino_Questfortschritt)
+
+      - name: Create or Update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Dino_Questfortschritt ${{ github.ref_name }}"
+          files: Dino_Questfortschritt-${{ github.ref_name }}.zip
+          generate_release_notes: true

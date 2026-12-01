@@ -1,0 +1,1149 @@
+-- Dino_Questfortschritt · Scanner für WoW Forever (Questie-Datenbank, rein lesend, OHNE Klassenquests!)
+local _, ns = ...
+
+ns.scannerStarted = false
+ns.scannerReady   = false
+ns.scanProgress   = 0
+ns.scanTotal      = 0
+
+ns.quests     = {} -- [questId] = QuestRecord
+ns.questList  = {} -- sortierte Liste aller gültigen WoW-Forever-Quests (ohne Klassenquests)
+ns.zones      = {} -- [zoneId] = { id, name, normName, catId, catName, quests = { qRec, ... } }
+ns.categories = {} -- sortierte Liste { id, name, zones = { zRec, ... } }
+ns.drops      = {} -- Liste aller Quest-Drops (Starter-Drops & Ziel-Drops)
+
+local QuestieDB, ZoneDB, DropDB, QuestieCorrections, QuestieQuestBlacklist, QuestieEvent, QuestiePlayer, l10n
+
+local function safeImport(name)
+    if not QuestieLoader or type(QuestieLoader.ImportModule) ~= "function" then return nil end
+    local ok, mod = pcall(QuestieLoader.ImportModule, QuestieLoader, name)
+    return ok and mod or nil
+end
+
+-- 64-Bit-sichere Rassen-Bits für WoW Forever (inkl. Skyborne 2^32 & 2^33)
+local ALLIANCE_RACE_BITS = {
+    1,          -- Mensch
+    4,          -- Zwerg
+    8,          -- Nachtelf
+    64,         -- Gnom
+    1024,       -- Draenei
+    2097152,    -- Worgen
+    16777216,   -- Pandaren (Allianz)
+    4294967296, -- Himmelsgeborene / Skyborne (Allianz, WoW Forever)
+}
+
+local HORDE_RACE_BITS = {
+    2,          -- Orc
+    16,         -- Untoter
+    32,         -- Tauren
+    128,        -- Troll
+    256,        -- Goblin
+    512,        -- Blutelf
+    33554432,   -- Pandaren (Horde)
+    8589934592, -- Himmelsgeborene / Skyborne (Horde, WoW Forever)
+}
+
+-- Klassen-SortKeys: Werden zu 100% ausgeklammert!
+local CLASS_SORT_IDS = {
+    [-61]  = true, -- Hexenmeister
+    [-81]  = true, -- Krieger
+    [-82]  = true, -- Schamane
+    [-141] = true, -- Paladin
+    [-161] = true, -- Magier
+    [-162] = true, -- Schurke
+    [-261] = true, -- Jäger
+    [-262] = true, -- Priester
+    [-263] = true, -- Druide
+    [-372] = true, -- Todesritter
+    [-395] = true, -- Mönch
+}
+
+-- Berufe-, Handwerks- & Camping-Kategorien (inkl. Startgebiets-Berufequests): Werden zu 100% ausgeklammert!
+local PROFESSION_SORT_IDS = {
+    [-24]   = true, -- Kräuterkunde
+    [-101]  = true, -- Angeln
+    [-121]  = true, -- Schmiedekunst
+    [-181]  = true, -- Alchemie
+    [-182]  = true, -- Lederverarbeitung
+    [-201]  = true, -- Ingenieurskunst
+    [-264]  = true, -- Schneiderei
+    [-304]  = true, -- Kochkunst
+    [-324]  = true, -- Erste Hilfe
+    [-371]  = true, -- Inschriftenkunde
+    [-373]  = true, -- Juwelenschleifen
+    [-377]  = true, -- Archäologie
+    [-500]  = true, -- Kürschnerei
+    [-501]  = true, -- Bergbau
+    [-502]  = true, -- Verzauberkunst
+    [-666]  = true, -- Camping (Forever)
+    [16941] = true, -- Handwerk / Crafting Writs (Forever)
+}
+
+-- Nicht-Forever-Saison-Kategorien & reine Material-/Ruf-Abgabekategorien: Werden ausgeklammert!
+local NON_FOREVER_SORT_IDS = {
+    [-641] = true, -- Nightmare Incursions (SoD)
+    [-644] = true, -- Blackrock Eruption (SoD)
+    [-662] = true, -- Titan-Reforged Realm
+    [-365] = true, -- Kriegsanstrengungen von Ahn'Qiraj (reine Materialabgaben)
+    [-367] = true, -- Reine Ruf-Abgaben
+}
+
+-- Stoffspenden ("Spendet Wolle/Seide/Magiestoff/Runenstoff" inkl. WoW Forever Skyborne)
+-- sowie einmalige Vor-Abgaben für endlos wiederholbare Ruf-/Material-Turn-ins: komplett ausgeklammert!
+local REPEATABLE_TURNIN_BLACKLIST = {
+    -- Stoffspenden Classic (Sturmwind, Eisenschmiede, Darnassus, Orgrimmar, Unterstadt, Donnerfels, Dunkelspeertrolle, Gnome)
+    [7791] = true, [7792] = true, [7793] = true, [7794] = true, [7795] = true, [7796] = true,
+    [7798] = true, [7799] = true, [7800] = true, [7801] = true, [7802] = true, [7803] = true,
+    [7804] = true, [7805] = true, [7806] = true, [7807] = true, [7808] = true, [7809] = true,
+    [7811] = true, [7812] = true, [7813] = true, [7814] = true, [7817] = true, [7818] = true,
+    [7819] = true, [7820] = true, [7821] = true, [7822] = true, [7823] = true, [7824] = true,
+    [7825] = true, [7826] = true, [7827] = true, [7831] = true, [7832] = true, [7833] = true,
+    [7834] = true, [7835] = true, [7836] = true, [7837] = true,
+    -- Stoffspenden WoW Forever (Skyborne / Neue Fraktionsquartiermeister)
+    [99191] = true, [99192] = true, [99193] = true, [99194] = true, [99195] = true,
+    [99196] = true, [99197] = true, [99198] = true, [99199] = true, [99200] = true,
+    -- Morgenkorn / Morrowgrain Abgaben
+    [3781] = true, [3782] = true, [3785] = true, [3786] = true, [3791] = true,
+    [3792] = true, [3803] = true, [3804] = true,
+    -- Teufelswald-Salben (Salve via Hunting/Mining/Gathering/Skinning/Disenchanting)
+    [5882] = true, [5883] = true, [5884] = true, [5885] = true, [5886] = true,
+    [5887] = true, [5888] = true, [5889] = true, [5890] = true, [5891] = true,
+    -- Verwüstete Lande Buff-Turn-ins & Kum'isha
+    [2521] = true, [2581] = true, [2583] = true, [2585] = true, [2601] = true, [2603] = true,
+    -- Sonstige Ruf-/Material-/Kopfgeld-Vorabgaben für Endlos-Turn-ins
+    [1707] = true, [2880] = true, [3501] = true, [3639] = true, [3641] = true, [3643] = true,
+    [4972] = true, [5518] = true, [5525] = true, [6031] = true, [7003] = true, [7223] = true,
+    [7224] = true, [7721] = true, [8318] = true, [8323] = true, [8348] = true, [8352] = true,
+    [8361] = true, [8367] = true, [8371] = true, [8464] = true, [9124] = true, [9126] = true,
+    [9128] = true, [9131] = true, [9136] = true, [9141] = true, [93165] = true,
+}
+
+local function isDonationOrRepeatableName(name)
+    if type(name) ~= "string" then return false end
+    local n = ns.norm(name)
+    if n:find("^spendet wolle") or n:find("^spendet seide") or n:find("^spendet magiestoff")
+        or n:find("^spendet runenstoff") or n:find("^spendet leinen") or n:find("^noch mehr runenstoff")
+        or n:find("^a donation of ") or n:find("^additional runecloth")
+    then
+        return true
+    end
+    return false
+end
+
+-- Schlachtfelder in WoW Forever (inkl. Dunkelspeerinseln)
+local BG_ZONE_IDS = {
+    [-25]   = true, -- Schlachtfelder
+    [2597]  = true, -- Alteractal
+    [3277]  = true, -- Kriegshymnenschlucht
+    [3358]  = true, -- Arathibecken
+    [16606] = true, -- Dunkelspeerinseln (WoW Forever)
+}
+
+-- Saisonale Feiertage
+local HOLIDAY_SORT_IDS = {
+    [-21]  = true, -- Schlotternächte
+    [-22]  = true, -- Saisonal
+    [-41]  = true, -- Tag der Toten
+    [-364] = true, -- Dunkelmond-Jahrmarkt
+    [-366] = true, -- Mondfest
+    [-369] = true, -- Sonnenwendfest
+    [-370] = true, -- Braufest
+    [-374] = true, -- Nobelgarten
+    [-375] = true, -- Pilgerfreudenfest
+    [-376] = true, -- Liebe liegt in der Luft
+    [-378] = true, -- Kinderwoche
+    [-402] = true, -- Erntedankfest
+    [-404] = true, -- Winterhauchfest
+}
+
+-- WoW-Forever-Kategorien (schlank & übersichtlich wie im Erfolgsfenster, OHNE Klassen- & Handwerksquests!)
+local CATEGORY_ORDER = { 1, 2, 8, 9, 10, 13 }
+
+local CATEGORY_NAMES_DE = {
+    [1]  = "Östliche Königreiche",
+    [2]  = "Kalimdor",
+    [8]  = "Die Insel Zephras",
+    [9]  = "Dungeons & Schlachtzüge",
+    [10] = "Schlachtfelder (PvP)",
+    [13] = "Weltereignisse & Spezial",
+}
+
+-- Feste Zuordnungen & deutsche Namen für spezielle / neue WoW-Forever-Gebiete
+local FOREVER_ZONE_OVERRIDES = {
+    -- Neue offene Zonen in WoW Forever
+    [16591] = { catId = 1,  de = "Flussauen (Riverglades)", en = "Riverglades" },
+    [16651] = { catId = 2,  de = "Shen'dralas",             en = "Shen'dralas" },
+    [16593] = { catId = 8,  de = "Die Insel Zephras",       en = "Zephras Isle" },
+    -- Neue WoW-Forever-Dungeons & Instanzen
+    [16544] = { catId = 9,  de = "Stadt Dalaran",                en = "City of Dalaran" },
+    [16550] = { catId = 9,  de = "Die Versunkene Stadt",         en = "The Drowned City" },
+    [16554] = { catId = 9,  de = "Schwarzschlundfeste",          en = "Blackmaw Hold" },
+    [16611] = { catId = 9,  de = "Ruinen von Lordaeron",         en = "Ruins of Lordaeron" },
+    [16620] = { catId = 9,  de = "Gefängnis von Alcaz",          en = "Alcaz Prison" },
+    [16667] = { catId = 9,  de = "Die Terrasse des Formers",     en = "The Shaper's Terrace" },
+    [16732] = { catId = 9,  de = "Ausgrabungsstätte: Sumpfland", en = "Excavation Site: Wetlands" },
+    [16842] = { catId = 9,  de = "Festung Krol'dok",             en = "Krol'dok Stronghold" },
+    [16919] = { catId = 9,  de = "Die Halle der Thane",          en = "The Hall of Thanes" },
+    -- Neues WoW-Forever-Schlachtfeld
+    [16606] = { catId = 10, de = "Dunkelspeerinseln",            en = "Darkspear Islands" },
+    -- Spezial-Kategorie in Forever
+    [-660]  = { catId = 13, de = "Der Hohe Orden",               en = "The High Order" },
+}
+
+local SPECIAL_ZONE_FALLBACK_DE = {
+    [-1]    = "Episch",
+    [-21]   = "Schlotternächte",
+    [-22]   = "Saisonal",
+    [-23]   = "Unterstadt",
+    [-24]   = "Kräuterkunde",
+    [-25]   = "Schlachtfelder",
+    [-101]  = "Angeln",
+    [-121]  = "Schmiedekunst",
+    [-181]  = "Alchemie",
+    [-182]  = "Lederverarbeitung",
+    [-201]  = "Ingenieurskunst",
+    [-221]  = "Schatzkarte",
+    [-264]  = "Schneiderei",
+    [-284]  = "Spezial",
+    [-304]  = "Kochkunst",
+    [-324]  = "Erste Hilfe",
+    [-344]  = "Legendär",
+    [-364]  = "Dunkelmond-Jahrmarkt",
+    [-365]  = "Krieg von Ahn'Qiraj",
+    [-366]  = "Mondfest",
+    [-367]  = "Ruf",
+    [-368]  = "Invasion der Geißel",
+    [-369]  = "Sonnenwendfest",
+    [-370]  = "Braufest",
+    [-376]  = "Liebe liegt in der Luft",
+    [-378]  = "Kinderwoche",
+    [-402]  = "Erntedankfest",
+    [-404]  = "Winterhauchfest",
+    [-660]  = "Der Hohe Orden",
+    [-666]  = "Camping (Forever)",
+    [-1000] = "Allgemein & Spezial",
+}
+
+local function tr(text)
+    if not text or text == "" then return nil end
+    if type(l10n) == "table" or type(l10n) == "function" then
+        local ok, res = pcall(l10n, text)
+        if ok and type(res) == "string" and res ~= "" then
+            return res
+        end
+    end
+    return text
+end
+
+local zoneMetaCache = {}
+local npcNameCache  = {}
+local npcZoneCache  = {}
+local objNameCache  = {}
+
+local function buildZoneLookupTables()
+    wipe(zoneMetaCache)
+    local isDE = (GetLocale and GetLocale() == "deDE")
+
+    -- Nur WoW-Forever-relevante Kategorien aus Questie übernehmen (keine Fremd-Expansions, keine Klassen, kein Handwerk!)
+    if l10n and type(l10n.zoneCategoryLookup) == "table" then
+        for _, catId in ipairs({ 1, 2, 8, 13, 9, 10 }) do
+            local entries = l10n.zoneCategoryLookup[catId]
+            if type(entries) == "table" then
+                local catName = CATEGORY_NAMES_DE[catId] or "Sonstiges"
+                for zId, rawZoneName in pairs(entries) do
+                    if type(rawZoneName) == "string"
+                        and not CLASS_SORT_IDS[zId]
+                        and not PROFESSION_SORT_IDS[zId]
+                        and not NON_FOREVER_SORT_IDS[zId]
+                    then
+                        local zName = tr(rawZoneName)
+                        if zId > 0 and C_Map and C_Map.GetAreaInfo then
+                            local areaName = C_Map.GetAreaInfo(zId)
+                            if areaName and areaName ~= "" then
+                                zName = areaName
+                            end
+                        end
+                        zoneMetaCache[zId] = {
+                            catId   = catId,
+                            catName = catName,
+                            name    = zName or SPECIAL_ZONE_FALLBACK_DE[zId] or rawZoneName,
+                        }
+                    end
+                end
+            end
+        end
+    end
+
+    -- WoW-Forever-Spezialzonen gezielt setzen/veredeln
+    for zId, ov in pairs(FOREVER_ZONE_OVERRIDES) do
+        local clientName = (zId > 0 and C_Map and C_Map.GetAreaInfo and C_Map.GetAreaInfo(zId)) or nil
+        local finalName = (clientName and clientName ~= "") and clientName or (isDE and ov.de or ov.en)
+        zoneMetaCache[zId] = {
+            catId   = ov.catId,
+            catName = CATEGORY_NAMES_DE[ov.catId],
+            name    = finalName,
+        }
+    end
+end
+
+local function resolveZoneMeta(zoneId)
+    if zoneMetaCache[zoneId] then
+        return zoneMetaCache[zoneId]
+    end
+    local name
+    local catId = 13
+    if zoneId > 0 then
+        if ZoneDB and ZoneDB.IsDungeonZone and ZoneDB.IsDungeonZone(zoneId) then
+            catId = 9
+            if ZoneDB.GetLocalizedDungeonName then
+                name = ZoneDB:GetLocalizedDungeonName(zoneId)
+            end
+        elseif BG_ZONE_IDS[zoneId] then
+            catId = 10
+        else
+            catId = 1
+        end
+        if not name and C_Map and C_Map.GetAreaInfo then
+            name = C_Map.GetAreaInfo(zoneId)
+        end
+    else
+        catId = BG_ZONE_IDS[zoneId] and 10 or 13
+        if l10n and l10n.questCategoryLookup and l10n.questCategoryLookup[zoneId] then
+            name = tr(l10n.questCategoryLookup[zoneId])
+        end
+    end
+    name = name or SPECIAL_ZONE_FALLBACK_DE[zoneId] or ("Gebiet #" .. tostring(zoneId))
+    local meta = { catId = catId, catName = CATEGORY_NAMES_DE[catId] or "Spezial", name = name }
+    zoneMetaCache[zoneId] = meta
+    return meta
+end
+
+function ns.GetNpcName(npcId)
+    if not npcId then return nil end
+    if npcNameCache[npcId] ~= nil then return npcNameCache[npcId] or nil end
+    local name = QuestieDB and QuestieDB.QueryNPCSingle and QuestieDB.QueryNPCSingle(npcId, "name")
+    npcNameCache[npcId] = name or false
+    return name
+end
+
+function ns.GetObjectName(objId)
+    if not objId then return nil end
+    if objNameCache[objId] ~= nil then return objNameCache[objId] or nil end
+    local name = QuestieDB and QuestieDB.QueryObjectSingle and QuestieDB.QueryObjectSingle(objId, "name")
+    objNameCache[objId] = name or false
+    return name
+end
+
+function ns.GetNpcPrimarySpawn(npcId)
+    if not npcId or not QuestieDB or not QuestieDB.QueryNPCSingle then return nil, nil, nil end
+    local zId = QuestieDB.QueryNPCSingle(npcId, "zoneID")
+    local spawns = QuestieDB.QueryNPCSingle(npcId, "spawns")
+    local bestZone, x, y = zId, nil, nil
+    if type(spawns) == "table" then
+        if bestZone and spawns[bestZone] and spawns[bestZone][1] then
+            x, y = spawns[bestZone][1][1], spawns[bestZone][1][2]
+        else
+            for sz, coords in pairs(spawns) do
+                if type(coords) == "table" and coords[1] then
+                    bestZone = sz
+                    x, y = coords[1][1], coords[1][2]
+                    break
+                end
+            end
+        end
+    end
+    if bestZone and bestZone > 0 and ZoneDB and ZoneDB.GetParentZoneId then
+        local parent = ZoneDB:GetParentZoneId(bestZone)
+        if parent and parent > 0 then bestZone = parent end
+    end
+    return bestZone, x, y
+end
+
+function ns.GetObjectPrimarySpawn(objId)
+    if not objId or not QuestieDB or not QuestieDB.QueryObjectSingle then return nil, nil, nil end
+    local zId = QuestieDB.QueryObjectSingle(objId, "zoneID")
+    local spawns = QuestieDB.QueryObjectSingle(objId, "spawns")
+    local bestZone, x, y = zId, nil, nil
+    if type(spawns) == "table" then
+        for sz, coords in pairs(spawns) do
+            if type(coords) == "table" and coords[1] then
+                bestZone = sz
+                x, y = coords[1][1], coords[1][2]
+                break
+            end
+        end
+    end
+    if bestZone and bestZone > 0 and ZoneDB and ZoneDB.GetParentZoneId then
+        local parent = ZoneDB:GetParentZoneId(bestZone)
+        if parent and parent > 0 then bestZone = parent end
+    end
+    return bestZone, x, y
+end
+
+local function getNpcZoneCached(npcId)
+    if not npcId then return nil end
+    if npcZoneCache[npcId] ~= nil then return npcZoneCache[npcId] or nil end
+    local z = ns.GetNpcPrimarySpawn(npcId)
+    npcZoneCache[npcId] = z or false
+    return z
+end
+
+function ns.GetPlayerZoneId()
+    if QuestiePlayer and QuestiePlayer.GetCurrentZoneId then
+        local ok, z = pcall(QuestiePlayer.GetCurrentZoneId, QuestiePlayer)
+        if ok and z and z > 0 then
+            if ZoneDB and ZoneDB.GetParentZoneId then
+                local pz = ZoneDB:GetParentZoneId(z)
+                if pz and pz > 0 then return pz end
+            end
+            return z
+        end
+    end
+    if C_Map and C_Map.GetBestMapForUnit and ZoneDB and ZoneDB.GetAreaIdByUiMapId then
+        local uiMapId = C_Map.GetBestMapForUnit("player")
+        if uiMapId then
+            local ok, z = pcall(ZoneDB.GetAreaIdByUiMapId, ZoneDB, uiMapId)
+            if ok and z and z > 0 then
+                local pz = ZoneDB.GetParentZoneId and ZoneDB:GetParentZoneId(z)
+                return (pz and pz > 0) and pz or z
+            end
+        end
+    end
+    return nil
+end
+
+local function classifyQuestFaction(requiredRaces, startedBy, finishedBy)
+    if requiredRaces and requiredRaces > 0 then
+        local hasA, hasH = false, false
+        for i = 1, #ALLIANCE_RACE_BITS do
+            if ns.HasBit(requiredRaces, ALLIANCE_RACE_BITS[i]) then
+                hasA = true
+                break
+            end
+        end
+        for i = 1, #HORDE_RACE_BITS do
+            if ns.HasBit(requiredRaces, HORDE_RACE_BITS[i]) then
+                hasH = true
+                break
+            end
+        end
+        if not hasA and not hasH and QuestieDB and QuestieDB.raceKeys then
+            local aMask = QuestieDB.raceKeys.ALL_ALLIANCE
+            local hMask = QuestieDB.raceKeys.ALL_HORDE
+            if aMask and requiredRaces == aMask then hasA = true end
+            if hMask and requiredRaces == hMask then hasH = true end
+        end
+        if hasA and not hasH then return "Alliance" end
+        if hasH and not hasA then return "Horde" end
+        if hasA and hasH then return "Both" end
+    end
+
+    if QuestieDB and QuestieDB.QueryNPCSingle then
+        for _, group in ipairs({ startedBy, finishedBy }) do
+            local npcs = type(group) == "table" and group[1]
+            if type(npcs) == "table" and #npcs > 0 then
+                local seenA, seenH = false, false
+                for i = 1, #npcs do
+                    local f = QuestieDB.QueryNPCSingle(npcs[i], "friendlyToFaction")
+                    if type(f) == "string" then
+                        if f:find("A", 1, true) then seenA = true end
+                        if f:find("H", 1, true) then seenH = true end
+                    end
+                end
+                if seenA or seenH then
+                    if seenA and not seenH then return "Alliance" end
+                    if seenH and not seenA then return "Horde" end
+                    return "Both"
+                end
+            end
+        end
+    end
+
+    return "Both"
+end
+
+local function resolveQuestZoneId(questId, zoneOrSort, startedBy, finishedBy)
+    zoneOrSort = zoneOrSort or 0
+    if zoneOrSort == -676 then return 141 end -- Nachtelfen -> Teldrassil
+    if zoneOrSort == 16985 then return 16667 end -- The Shaper's Terrace zusammenführen
+
+    if zoneOrSort > 0 then
+        if ZoneDB and ZoneDB.GetParentZoneId then
+            local parent = ZoneDB:GetParentZoneId(zoneOrSort)
+            if parent and parent ~= 0 then
+                return parent
+            end
+        end
+        return zoneOrSort
+    end
+
+    if zoneOrSort == -22 or zoneOrSort == -284 then
+        local evName = QuestieEvent and QuestieEvent.GetEventNameFor and QuestieEvent.GetEventNameFor(questId)
+        if evName == "Love is in the Air" then return -376
+        elseif evName == "Children's Week" then return -378
+        elseif evName == "Harvest Festival" then return -402
+        elseif evName == "Hallow's End" then return -21
+        elseif evName == "Winter Veil" then return -404
+        elseif evName == "Lunar Festival" then return -366
+        elseif evName == "Midsummer" then return -369
+        elseif evName == "Brewfest" then return -370
+        elseif evName == "Noblegarden" then return -374
+        elseif evName == "Pilgrim's Bounty" then return -375
+        elseif evName == "Day of the Dead" then return -41
+        elseif zoneOrSort == -22 then return -22
+        else return -1000 end
+    end
+
+    if zoneOrSort < 0 then
+        return zoneOrSort
+    end
+
+    for _, group in ipairs({ startedBy, finishedBy }) do
+        if type(group) == "table" then
+            if type(group[1]) == "table" then
+                for i = 1, #group[1] do
+                    local nz = getNpcZoneCached(group[1][i])
+                    if nz and nz ~= 0 then return nz end
+                end
+            end
+            if type(group[2]) == "table" then
+                for i = 1, #group[2] do
+                    local oz = ns.GetObjectPrimarySpawn(group[2][i])
+                    if oz and oz ~= 0 then return oz end
+                end
+            end
+        end
+    end
+
+    return -1000
+end
+
+local function isInvalidQuestName(name)
+    if type(name) ~= "string" or name == "" then return true end
+    local up = name:upper()
+    if up:find("<NYI>", 1, true) or up:find("[DEPRECATED]", 1, true) or up:find("<TXT>", 1, true) or up:find("UNUSED", 1, true) or up:find("[PH]", 1, true) then
+        return true
+    end
+    return false
+end
+
+-- Prüft, ob eine Quest eine Klassenquest oder Handwerks-/Berufsquest ist (auch im Startgebiet!) -> wird komplett ausgeklammert!
+-- Ausnahme: Quest 792 ("Üble Familiare", reqClasses = 1247 = 8 Klassen) ist eine normale Gebietsquest in Durotar.
+-- Rassen-Startquests (reqClasses == 0, reqRaces > 0) bleiben erhalten und werden auf die gespielte Rasse geprüft!
+local function isExcludedClassOrProfessionQuest(qid, reqClasses, zoneOrSort, zoneId, tagId, QueryQuest)
+    if CLASS_SORT_IDS[zoneOrSort] or CLASS_SORT_IDS[zoneId] then
+        return true
+    end
+    if PROFESSION_SORT_IDS[zoneOrSort] or PROFESSION_SORT_IDS[zoneId] then
+        return true
+    end
+    if tagId == 21 then -- QuestieDB.questTagIds.CLASS
+        return true
+    end
+    -- Alle klassenspezifischen Quests (inkl. Klassenlehrer-Briefe & Klassenquests im Startgebiet!) ausschließen
+    if reqClasses and reqClasses > 0 and reqClasses ~= 1503 and reqClasses ~= 2047 and reqClasses ~= 1247 then
+        return true
+    end
+    -- Alle Berufe- & Handwerksquests (auch wenn sie einem normalen Gebiet / Startgebiet zugeordnet sind!) ausschließen
+    local reqSkill = QueryQuest(qid, "requiredSkill")
+    if type(reqSkill) == "table" and reqSkill[1] and reqSkill[1] > 0 then
+        return true
+    end
+    local reqSpec = QueryQuest(qid, "requiredSpecialization")
+    if reqSpec and reqSpec > 0 then
+        return true
+    end
+    local reqRanks = QueryQuest(qid, "requiredRanks")
+    if type(reqRanks) == "table" and #reqRanks > 0 then
+        return true
+    end
+    return false
+end
+
+local function buildDropRecord(itemId, questRec, kind)
+    if not itemId or itemId <= 0 or not QuestieDB or not QuestieDB.QueryItemSingle then return nil end
+    if QuestieCorrections and QuestieCorrections.questItemBlacklist and QuestieCorrections.questItemBlacklist[itemId] then
+        return nil
+    end
+
+    local itemName = QuestieDB.QueryItemSingle(itemId, "name")
+    if (not itemName or itemName == "") and C_Item and C_Item.GetItemNameByID then
+        itemName = C_Item.GetItemNameByID(itemId)
+    end
+    if not itemName or itemName == "" then
+        itemName = "Gegenstand #" .. tostring(itemId)
+    end
+
+    local npcDrops    = QuestieDB.QueryItemSingle(itemId, "npcDrops")
+    local objectDrops = QuestieDB.QueryItemSingle(itemId, "objectDrops")
+    local itemDrops   = QuestieDB.QueryItemSingle(itemId, "itemDrops")
+    local vendors     = QuestieDB.QueryItemSingle(itemId, "vendors")
+
+    local hasNpcs = type(npcDrops) == "table" and #npcDrops > 0
+    local hasObjs = type(objectDrops) == "table" and #objectDrops > 0
+    local hasCont = type(itemDrops) == "table" and #itemDrops > 0
+    local hasVend = type(vendors) == "table" and #vendors > 0
+
+    if kind == "objective" and not hasNpcs and not hasObjs and not hasCont then
+        return nil
+    end
+
+    local bestNpcId, bestRate, bestSourceName = nil, nil, nil
+    local npcCount = hasNpcs and #npcDrops or 0
+    local objCount = hasObjs and #objectDrops or 0
+
+    if hasNpcs then
+        bestNpcId = npcDrops[1]
+        local limit = math.min(npcCount, 25)
+        for i = 1, limit do
+            local nid = npcDrops[i]
+            if QuestieDB.GetItemDroprate then
+                local dr = QuestieDB.GetItemDroprate(itemId, nid)
+                local rate = type(dr) == "table" and dr[1] or nil
+                if type(rate) == "number" and rate > 0 and (not bestRate or rate > bestRate) then
+                    bestRate = rate
+                    bestNpcId = nid
+                end
+            end
+        end
+        bestSourceName = ns.GetNpcName(bestNpcId)
+    elseif hasObjs then
+        bestSourceName = ns.GetObjectName(objectDrops[1])
+    elseif hasCont then
+        bestSourceName = QuestieDB.QueryItemSingle(itemDrops[1], "name")
+    elseif hasVend then
+        bestSourceName = ns.GetNpcName(vendors[1])
+    end
+
+    return {
+        itemId         = itemId,
+        itemName       = itemName,
+        kind           = kind,
+        questId        = questRec.id,
+        quest          = questRec,
+        npcDrops       = hasNpcs and npcDrops or nil,
+        objectDrops    = hasObjs and objectDrops or nil,
+        itemDrops      = hasCont and itemDrops or nil,
+        vendors        = hasVend and vendors or nil,
+        npcCount       = npcCount,
+        objCount       = objCount,
+        bestNpcId      = bestNpcId,
+        bestRate       = bestRate,
+        bestSourceName = bestSourceName,
+        normSearch     = ns.norm(table.concat({ itemName, questRec.name, questRec.zoneName or "", bestSourceName or "" }, " ")),
+    }
+end
+
+-- ------------------------------------------------------------------ Haupt-Scan (gestückelt per Ticker)
+function ns.StartScanner()
+    if ns.scannerStarted then return end
+    QuestieDB             = safeImport("QuestieDB")
+    ZoneDB                = safeImport("ZoneDB")
+    DropDB                = safeImport("DropDB")
+    QuestieCorrections    = safeImport("QuestieCorrections")
+    QuestieQuestBlacklist = safeImport("QuestieQuestBlacklist")
+    QuestieEvent          = safeImport("QuestieEvent")
+    QuestiePlayer         = safeImport("QuestiePlayer")
+    l10n                  = safeImport("l10n")
+
+    if not QuestieDB or not QuestieDB.QueryQuestSingle then
+        ns.After(2.0, function() ns.StartScanner() end)
+        return
+    end
+
+    ns.scannerStarted = true
+    ns.scannerReady   = false
+    buildZoneLookupTables()
+
+    local pointers = QuestieDB.QuestPointers
+    if not pointers and LibQuestieDB and LibQuestieDB.Quest and LibQuestieDB.Quest.GetAllIds then
+        local _, map = LibQuestieDB.Quest.GetAllIds(true)
+        pointers = map
+    end
+    if type(pointers) ~= "table" then
+        ns.scannerStarted = false
+        return
+    end
+
+    local idList = {}
+    for qid in pairs(pointers) do
+        if type(qid) == "number" and qid > 0 then
+            idList[#idList + 1] = qid
+        end
+    end
+    table.sort(idList)
+
+    wipe(ns.quests)
+    wipe(ns.questList)
+    wipe(ns.zones)
+    wipe(ns.categories)
+    wipe(ns.drops)
+
+    ns.scanTotal    = #idList
+    ns.scanProgress = 0
+
+    local hiddenQuests = QuestieCorrections and QuestieCorrections.hiddenQuests or {}
+    local HIDE_ON_MAP  = (QuestieQuestBlacklist and QuestieQuestBlacklist.HIDE_ON_MAP) or "HIDE_ON_MAP"
+    local QueryQuest   = QuestieDB.QueryQuestSingle
+    local isSoDActive  = Questie and Questie.IsSoD and true or false
+
+    local seenDropKey = {}
+    local cursor = 1
+    local BATCH_SIZE = 200
+
+    local ticker
+    ticker = C_Timer.NewTicker(0.01, function()
+        local stopIdx = math.min(cursor + BATCH_SIZE - 1, #idList)
+        for idx = cursor, stopIdx do
+            local qid = idList[idx]
+            local hidden = hiddenQuests[qid]
+            local isEventQuest = QuestieEvent and QuestieEvent.IsEventQuest and QuestieEvent.IsEventQuest(qid) or false
+
+            -- SoD-Runenquests sowie Stoffspenden/Turn-ins in WoW Forever strikt ausschließen
+            local isSoDRune = (not isSoDActive) and QuestieDB.IsSoDRuneQuest and QuestieDB.IsSoDRuneQuest(qid) or false
+
+            if not isSoDRune and not REPEATABLE_TURNIN_BLACKLIST[qid] and ((not hidden) or (hidden == HIDE_ON_MAP) or isEventQuest) then
+                local name = QueryQuest(qid, "name")
+                if not isInvalidQuestName(name) and not isDonationOrRepeatableName(name) then
+                    local isDaily   = QuestieDB.IsDailyQuest and QuestieDB.IsDailyQuest(qid) or false
+                    local isWeekly  = QuestieDB.IsWeeklyQuest and QuestieDB.IsWeeklyQuest(qid) or false
+                    local isMonthly = QuestieDB.IsMonthlyQuest and QuestieDB.IsMonthlyQuest(qid) or false
+                    local isRepeat  = (QuestieDB.IsRepeatable and QuestieDB.IsRepeatable(qid)) or isDaily or isWeekly or isMonthly or false
+
+                    -- Wiederholbare Quests komplett ausklammern!
+                    if not isRepeat then
+                        local reqClasses = QueryQuest(qid, "requiredClasses") or 0
+                        local zoneOrSort = QueryQuest(qid, "zoneOrSort") or 0
+
+                        if not NON_FOREVER_SORT_IDS[zoneOrSort] and not CLASS_SORT_IDS[zoneOrSort] and not PROFESSION_SORT_IDS[zoneOrSort] then
+                            local tagId, tagName
+                            if QuestieDB.GetQuestTagInfo then
+                                local ok, tid, tname = pcall(QuestieDB.GetQuestTagInfo, qid)
+                                if ok then tagId, tagName = tid, tname end
+                            end
+
+                            local startedBy  = QueryQuest(qid, "startedBy")
+                            local finishedBy = QueryQuest(qid, "finishedBy")
+                            local zoneId     = resolveQuestZoneId(qid, zoneOrSort, startedBy, finishedBy)
+
+                            -- Klassenquests & Handwerks-/Berufsquests (auch im Startgebiet!) vollständig ausklammern!
+                            if not isExcludedClassOrProfessionQuest(qid, reqClasses, zoneOrSort, zoneId, tagId, QueryQuest) and not NON_FOREVER_SORT_IDS[zoneId] then
+                                local reqLevel    = QueryQuest(qid, "requiredLevel") or 0
+                                local qLevel      = QueryQuest(qid, "questLevel") or reqLevel or 0
+                                local reqRaces    = QueryQuest(qid, "requiredRaces") or 0
+                                local objectives  = QueryQuest(qid, "objectives")
+                                local exclusiveTo = QueryQuest(qid, "exclusiveTo")
+                                local breadcrumb  = QueryQuest(qid, "breadcrumbForQuestId")
+                                local preSingle   = QueryQuest(qid, "preQuestSingle")
+                                local preGroup    = QueryQuest(qid, "preQuestGroup")
+
+                                local faction = classifyQuestFaction(reqRaces, startedBy, finishedBy)
+                                local zMeta   = resolveZoneMeta(zoneId)
+
+                                local isPvP = (tagId == 41)
+                                    or (QuestieDB.IsPvPQuest and QuestieDB.IsPvPQuest(qid))
+                                    or (zMeta.catId == 10)
+                                    or BG_ZONE_IDS[zoneId]
+                                    or BG_ZONE_IDS[zoneOrSort]
+                                    or false
+
+                                local isHoliday = isEventQuest or HOLIDAY_SORT_IDS[zoneId] or HOLIDAY_SORT_IDS[zoneOrSort] or false
+
+                                local starterNpcId   = (type(startedBy) == "table" and type(startedBy[1]) == "table" and startedBy[1][1]) or nil
+                                local starterObjId   = (type(startedBy) == "table" and type(startedBy[2]) == "table" and startedBy[2][1]) or nil
+                                local starterItemIds = (type(startedBy) == "table" and type(startedBy[3]) == "table" and #startedBy[3] > 0) and startedBy[3] or nil
+
+                                local qRec = {
+                                    id            = qid,
+                                    name          = name,
+                                    normName      = ns.norm(name),
+                                    level         = qLevel > 0 and qLevel or reqLevel,
+                                    reqLevel      = reqLevel,
+                                    reqRaces      = reqRaces,
+                                    reqClasses    = reqClasses,
+                                    faction       = faction, -- "Alliance" | "Horde" | "Both"
+                                    zoneId        = zoneId,
+                                    zoneName      = zMeta.name,
+                                    catId         = zMeta.catId,
+                                    catName       = zMeta.catName,
+                                    tagId         = tagId,
+                                    tagName       = tagName,
+                                    isPvP         = isPvP,
+                                    isRepeatable  = false,
+                                    isEvent       = isHoliday,
+                                    starterNpcId  = starterNpcId,
+                                    starterObjId  = starterObjId,
+                                    starterItemId = starterItemIds and starterItemIds[1] or nil,
+                                    exclusiveTo   = exclusiveTo,
+                                    breadcrumbFor = (breadcrumb and breadcrumb > 0) and breadcrumb or nil,
+                                    preSingle     = preSingle,
+                                    preGroup      = preGroup,
+                                }
+
+                                ns.quests[qid] = qRec
+                                ns.questList[#ns.questList + 1] = qRec
+
+                                if starterItemIds then
+                                    for sIdx = 1, #starterItemIds do
+                                        local iid = starterItemIds[sIdx]
+                                        local dKey = "S:" .. iid .. ":" .. qid
+                                        if not seenDropKey[dKey] then
+                                            seenDropKey[dKey] = true
+                                            local dRec = buildDropRecord(iid, qRec, "starter")
+                                            if dRec then ns.drops[#ns.drops + 1] = dRec end
+                                        end
+                                    end
+                                end
+
+                                if type(objectives) == "table" and type(objectives[3]) == "table" then
+                                    for oIdx = 1, #objectives[3] do
+                                        local itemObj = objectives[3][oIdx]
+                                        local iid = type(itemObj) == "table" and itemObj[1] or nil
+                                        if iid and iid > 0 then
+                                            local dKey = "O:" .. iid .. ":" .. qid
+                                            if not seenDropKey[dKey] then
+                                                seenDropKey[dKey] = true
+                                                local dRec = buildDropRecord(iid, qRec, "objective")
+                                                if dRec then ns.drops[#ns.drops + 1] = dRec end
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        ns.scanProgress = stopIdx
+        cursor = stopIdx + 1
+
+        if cursor > #idList then
+            ticker:Cancel()
+            ns.FinalizeScan()
+        elseif ns.IsUIShown and ns.IsUIShown() and ns.RefreshUI then
+            ns.RefreshUI()
+        end
+    end)
+end
+
+function ns.FinalizeScan()
+    -- Folgequests von reinen Fraktions-/Rassen-/Klassenketten erben deren Voraussetzung
+    for pass = 1, 3 do
+        local changed = false
+        for _, q in ipairs(ns.questList) do
+            local preList = q.preSingle or q.preGroup
+            if type(preList) == "table" and #preList == 1 then
+                local pq = ns.quests[math.abs(preList[1])]
+                if pq then
+                    if q.reqRaces == 0 and pq.reqRaces and pq.reqRaces > 0 then
+                        q.reqRaces = pq.reqRaces
+                        changed = true
+                    end
+                    if q.reqClasses == 0 and pq.reqClasses and pq.reqClasses > 0 then
+                        q.reqClasses = pq.reqClasses
+                        changed = true
+                    end
+                end
+            end
+            if q.faction == "Both" and q.reqRaces == 0 then
+                if type(preList) == "table" and #preList > 0 then
+                    local allA, allH, foundAny = true, true, false
+                    for i = 1, #preList do
+                        local pq = ns.quests[math.abs(preList[i])]
+                        if pq then
+                            foundAny = true
+                            if pq.faction ~= "Alliance" then allA = false end
+                            if pq.faction ~= "Horde" then allH = false end
+                        end
+                    end
+                    if foundAny then
+                        if allA and not allH then
+                            q.faction = "Alliance"
+                            changed = true
+                        elseif allH and not allA then
+                            q.faction = "Horde"
+                            changed = true
+                        end
+                    end
+                end
+            end
+        end
+        if not changed then break end
+    end
+
+    table.sort(ns.questList, function(a, b)
+        if a.level ~= b.level then return a.level < b.level end
+        if a.name ~= b.name then return a.name < b.name end
+        return a.id < b.id
+    end)
+
+    local catMap = {}
+    for _, q in ipairs(ns.questList) do
+        local zRec = ns.zones[q.zoneId]
+        if not zRec then
+            zRec = {
+                id       = q.zoneId,
+                name     = q.zoneName,
+                normName = ns.norm(q.zoneName),
+                catId    = q.catId,
+                catName  = q.catName,
+                quests   = {},
+            }
+            ns.zones[q.zoneId] = zRec
+
+            local cRec = catMap[q.catId]
+            if not cRec then
+                cRec = { id = q.catId, name = q.catName, zones = {} }
+                catMap[q.catId] = cRec
+            end
+            cRec.zones[#cRec.zones + 1] = zRec
+        end
+        zRec.quests[#zRec.quests + 1] = q
+    end
+
+    for _, catId in ipairs(CATEGORY_ORDER) do
+        local cRec = catMap[catId]
+        if cRec and #cRec.zones > 0 then
+            table.sort(cRec.zones, function(a, b) return a.name < b.name end)
+            ns.categories[#ns.categories + 1] = cRec
+            catMap[catId] = nil
+        end
+    end
+    for _, cRec in pairs(catMap) do
+        if #cRec.zones > 0 then
+            table.sort(cRec.zones, function(a, b) return a.name < b.name end)
+            ns.categories[#ns.categories + 1] = cRec
+        end
+    end
+
+    table.sort(ns.drops, function(a, b)
+        if a.kind ~= b.kind then return a.kind == "starter" end
+        if a.quest.zoneName ~= b.quest.zoneName then return a.quest.zoneName < b.quest.zoneName end
+        if a.quest.level ~= b.quest.level then return a.quest.level < b.quest.level end
+        return a.itemName < b.itemName
+    end)
+
+    ns.scannerReady = true
+    ns.SyncCompletedQuests()
+    ns.InvalidateStats()
+    if ns.RefreshUI then ns.RefreshUI() end
+    if ns.UpdateMinimapTooltip then ns.UpdateMinimapTooltip() end
+end
+
+-- ------------------------------------------------------------------ Filter- & Fortschritts-Logik
+local statsCache = {}
+
+function ns.InvalidateStats()
+    wipe(statsCache)
+end
+
+function ns.IsQuestIncludedForFaction(q, faction)
+    if not q then return false end
+    if q.faction ~= "Both" and q.faction ~= faction then
+        return false
+    end
+
+    -- Rasse & Klasse des Spielers automatisch berücksichtigen:
+    -- Quests im Startgebiet / in Gebieten, die nur für eine andere Rasse (z. B. Untoten-Startquest für Orcs,
+    -- Tauren-Totemwasser für Trolle, Gnom-Startquest für Nachtelfen) oder eine andere Klasse gedacht sind,
+    -- werden nur gezählt, wenn sie zu deiner gespielten Rasse & Klasse passen!
+    local raceMask, classMask = ns.GetActiveRaceClassForFaction(faction)
+    if q.reqRaces and q.reqRaces > 0 and raceMask > 0 then
+        if not ns.HasBit(q.reqRaces, raceMask) then
+            return false
+        end
+    end
+    if q.reqClasses and q.reqClasses > 0 and classMask > 0 then
+        if not ns.HasBit(q.reqClasses, classMask) then
+            return false
+        end
+    end
+
+    local s = DinoQuestfortschrittDB and DinoQuestfortschrittDB.settings
+    if not s then return true end
+
+    if s.hidePvP and q.isPvP then return false end
+    if s.hideRepeatable and q.isRepeatable then return false end
+    if s.hideEvents and q.isEvent then return false end
+
+    return true
+end
+
+function ns.GetQuestStatus(q, faction, compTable)
+    compTable = compTable or ns.GetCompletionTable(faction)
+    if compTable[q.id] then
+        return "completed"
+    end
+
+    local s = DinoQuestfortschrittDB and DinoQuestfortschrittDB.settings
+    if s and s.countExclusiveAsDone then
+        if q.breadcrumbFor and compTable[q.breadcrumbFor] then
+            return "alt_completed"
+        end
+        if type(q.exclusiveTo) == "table" then
+            for i = 1, #q.exclusiveTo do
+                if compTable[q.exclusiveTo[i]] then
+                    return "alt_completed"
+                end
+            end
+        end
+    end
+
+    if faction == ns.playerFaction and ns.activeQuestLog[q.id] then
+        return "active"
+    end
+    return "missing"
+end
+
+function ns.IsStatusDone(status)
+    return status == "completed" or status == "alt_completed"
+end
+
+function ns.GetFactionSummary(faction)
+    faction = faction or ns.GetViewFaction()
+    if statsCache[faction] then
+        return statsCache[faction]
+    end
+
+    local comp = ns.GetCompletionTable(faction)
+    local total, done, active, pvpHidden = 0, 0, 0, 0
+    local byZone = {}
+    local byCat  = {}
+
+    local s = DinoQuestfortschrittDB and DinoQuestfortschrittDB.settings
+    for i = 1, #ns.questList do
+        local q = ns.questList[i]
+        if (q.faction == "Both" or q.faction == faction) and s and s.hidePvP and q.isPvP then
+            pvpHidden = pvpHidden + 1
+        end
+        if ns.IsQuestIncludedForFaction(q, faction) then
+            local st = ns.GetQuestStatus(q, faction, comp)
+            local isDone = ns.IsStatusDone(st)
+            local isAct  = (st == "active")
+
+            total = total + 1
+            if isDone then done = done + 1 end
+            if isAct then active = active + 1 end
+
+            local zs = byZone[q.zoneId]
+            if not zs then
+                zs = { done = 0, total = 0, active = 0, missing = 0 }
+                byZone[q.zoneId] = zs
+            end
+            zs.total = zs.total + 1
+            if isDone then
+                zs.done = zs.done + 1
+            else
+                zs.missing = zs.missing + 1
+                if isAct then zs.active = zs.active + 1 end
+            end
+
+            local cs = byCat[q.catId]
+            if not cs then
+                cs = { done = 0, total = 0, zonesComplete = 0, zonesTotal = 0 }
+                byCat[q.catId] = cs
+            end
+            cs.total = cs.total + 1
+            if isDone then cs.done = cs.done + 1 end
+        end
+    end
+
+    local zonesComplete, zonesTotal = 0, 0
+    for _, cRec in ipairs(ns.categories) do
+        local cs = byCat[cRec.id]
+        for _, zRec in ipairs(cRec.zones) do
+            local zs = byZone[zRec.id]
+            if zs and zs.total > 0 then
+                zonesTotal = zonesTotal + 1
+                if cs then cs.zonesTotal = cs.zonesTotal + 1 end
+                if zs.done >= zs.total then
+                    zonesComplete = zonesComplete + 1
+                    if cs then cs.zonesComplete = cs.zonesComplete + 1 end
+                end
+            end
+        end
+    end
+
+    local result = {
+        faction       = faction,
+        done          = done,
+        total         = total,
+        missing       = math.max(0, total - done),
+        active        = active,
+        pvpHidden     = pvpHidden,
+        zonesComplete = zonesComplete,
+        zonesTotal    = zonesTotal,
+        byZone        = byZone,
+        byCat         = byCat,
+    }
+    statsCache[faction] = result
+    return result
+end
+
+function ns.GetQuestStarterText(q)
+    if not q then return "" end
+    if q.starterItemId then
+        local iName = QuestieDB and QuestieDB.QueryItemSingle and QuestieDB.QueryItemSingle(q.starterItemId, "name")
+        return "|cffffd100Drop:|r " .. (iName or ("Item #" .. q.starterItemId))
+    elseif q.starterNpcId then
+        local nName = ns.GetNpcName(q.starterNpcId)
+        local _, x, y = ns.GetNpcPrimarySpawn(q.starterNpcId)
+        if nName and x and y and x >= 0 and y >= 0 then
+            return string.format("%s (%.1f, %.1f)", nName, x, y)
+        end
+        return nName or ("NPC #" .. q.starterNpcId)
+    elseif q.starterObjId then
+        local oName = ns.GetObjectName(q.starterObjId)
+        local _, x, y = ns.GetObjectPrimarySpawn(q.starterObjId)
+        if oName and x and y and x >= 0 and y >= 0 then
+            return string.format("Objekt: %s (%.1f, %.1f)", oName, x, y)
+        end
+        return "Objekt: " .. (oName or ("#" .. q.starterObjId))
+    end
+    return ""
+end
+
+function ns.GetQuestObjectivesText(questId)
+    if not QuestieDB or not QuestieDB.QueryQuestSingle then return nil end
+    local lines = QuestieDB.QueryQuestSingle(questId, "objectivesText")
+    if type(lines) == "table" and #lines > 0 then
+        return lines
+    end
+    return nil
+end
+
+function ns.GetDetailedItemDrops(dropRec)
+    if not dropRec then return {} end
+    local out = {}
+    if type(dropRec.npcDrops) == "table" then
+        for i = 1, #dropRec.npcDrops do
+            local nid = dropRec.npcDrops[i]
+            local nName = ns.GetNpcName(nid) or ("NPC #" .. nid)
+            local zId, x, y = ns.GetNpcPrimarySpawn(nid)
+            local zName = zId and resolveZoneMeta(zId).name or nil
+            local rate
+            if QuestieDB and QuestieDB.GetItemDroprate then
+                local dr = QuestieDB.GetItemDroprate(dropRec.itemId, nid)
+                rate = type(dr) == "table" and dr[1] or nil
+            end
+            out[#out + 1] = { kind = "npc", id = nid, name = nName, zone = zName, x = x, y = y, rate = rate }
+        end
+    end
+    if type(dropRec.objectDrops) == "table" then
+        for i = 1, #dropRec.objectDrops do
+            local oid = dropRec.objectDrops[i]
+            local oName = ns.GetObjectName(oid) or ("Objekt #" .. oid)
+            local zId, x, y = ns.GetObjectPrimarySpawn(oid)
+            local zName = zId and resolveZoneMeta(zId).name or nil
+            out[#out + 1] = { kind = "object", id = oid, name = oName, zone = zName, x = x, y = y, rate = nil }
+        end
+    end
+    table.sort(out, function(a, b)
+        local ra, rb = a.rate or -1, b.rate or -1
+        if ra ~= rb then return ra > rb end
+        return a.name < b.name
+    end)
+    return out
+end

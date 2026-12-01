@@ -1,0 +1,1357 @@
+-- Dino_Questfortschritt · Erfolgsfenster + eigene Extra-Fenster für Quest-Drops & Einstellungen
+-- Oben 1 Fraktionsbalken, 3 Schriftgrößen (A-, A, A+), ausschließlich echte WoW-Textur-Icons (keine Kästchen-Emojis).
+local _, ns = ...
+
+local W, H = 760, 545
+local DROPS_W, DROPS_H = 620, 470
+local SET_W, SET_H     = 470, 420
+local BACKDROP = BackdropTemplateMixin and "BackdropTemplate" or nil
+local FONT_SIZES = { [1] = 10, [2] = 12, [3] = 14 }
+
+-- Drei getrennte Fenster: Hauptfenster (Erfolge), Quest-Drops-Fenster, Einstellungs-Fenster
+local frame, dropsFrame, settingsFrame
+local topBar, topBarText, topSubText, gesamtBtn, openDropsBtn, openSettingsBtn, footerText
+local fontButtons = {}
+
+-- Hauptfenster-Elemente
+local navScroll, navRowsUI       = nil, {}
+local rightPanels                = {} -- .summary, .zone
+local navItems                   = {}
+local expandedCats               = { [1] = true, [2] = true, [8] = true }
+local questRowsData              = {}
+local questSearchTxt             = ""
+local sumHeroIcon, sumHeroTitle, sumHeroSub, sumBars = nil, nil, nil, {}
+local zoneAchFrame, zoneAchIcon, zoneAchTitle, zoneAchSub, zoneAchPct
+local questScroll, questRowsUI   = nil, {}
+local questFilterBtns            = {}
+
+-- Extra-Fenster: Quest-Drops
+local dropScroll, dropRowsUI     = nil, {}
+local dropRowsData               = {}
+local dropSearchTxt              = ""
+local dropModeBtns, dropStatBtns = {}, {}
+local dropCountText
+
+-- Extra-Fenster: Einstellungen
+local settingsChecks    = {}
+local factionChoiceBtns = {}
+local charInfoText
+
+local NAV_ROW_H, NAV_NUM_ROWS     = 22, 17
+local QUEST_ROW_H, QUEST_NUM_ROWS = 22, 12
+local DROP_ROW_H, DROP_NUM_ROWS   = 24, 14
+
+-- ------------------------------------------------------------------ Basis-Helfer
+local function setDialogBackdrop(f)
+    if not f.SetBackdrop then return end
+    f:SetBackdrop({
+        bgFile   = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
+        edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+        tile = true, tileSize = 32, edgeSize = 28,
+        insets = { left = 8, right = 8, top = 8, bottom = 8 },
+    })
+    f:SetBackdropColor(0.06, 0.07, 0.09, 0.96)
+end
+
+local function setBoxBackdrop(f, bgR, bgG, bgB, bgA, brR, brG, brB)
+    if not f.SetBackdrop then return end
+    f:SetBackdrop({
+        bgFile   = "Interface\\Tooltips\\UI-Tooltip-Background",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true, tileSize = 16, edgeSize = 13,
+        insets = { left = 3, right = 3, top = 3, bottom = 3 },
+    })
+    f:SetBackdropColor(bgR or 0.06, bgG or 0.06, bgB or 0.08, bgA or 0.78)
+    f:SetBackdropBorderColor(brR or 0.50, brG or 0.48, brB or 0.42, 1)
+end
+
+local function makeBtn(parent, text, w, h)
+    local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    b:SetSize(w or 86, h or 21)
+    b:SetText(text or "")
+    return b
+end
+
+local function makeSearchBox(parent, globalName, width, placeholder, onChanged)
+    local ok, sb = pcall(CreateFrame, "EditBox", globalName, parent, "SearchBoxTemplate")
+    if not ok or not sb then
+        sb = CreateFrame("EditBox", globalName, parent, "InputBoxTemplate")
+        local ph = sb:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        ph:SetPoint("LEFT", 6, 0)
+        sb.Instructions = ph
+        sb:HookScript("OnTextChanged", function(self)
+            ph:SetShown((self:GetText() or "") == "")
+        end)
+    end
+    sb:SetSize(width or 165, 20)
+    sb:SetAutoFocus(false)
+    if sb.Instructions then sb.Instructions:SetText(placeholder or "Suchen...") end
+    sb:HookScript("OnTextChanged", function(self) onChanged(self:GetText() or "") end)
+    sb:HookScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    sb:HookScript("OnEnterPressed", function(self) self:ClearFocus() end)
+    return sb
+end
+
+local function resetScroll(sf)
+    if sf then
+        FauxScrollFrame_SetOffset(sf, 0)
+        sf:SetVerticalScroll(0)
+    end
+end
+
+-- 3 Schriftgrößen (1 = Klein 10, 2 = Normal 12, 3 = Groß 14) auf alle Listen anwenden
+local function applyFontSize()
+    local idx = (DinoQuestfortschrittDB and DinoQuestfortschrittDB.settings and DinoQuestfortschrittDB.settings.fontSize) or 2
+    local sz = FONT_SIZES[idx] or 12
+    local face, _, flags = GameFontHighlightSmall:GetFont()
+    if not face then return end
+
+    for _, r in ipairs(navRowsUI) do
+        if r.left then r.left:SetFont(face, sz, flags) end
+        if r.right then r.right:SetFont(face, math.max(9, sz - 1), flags) end
+    end
+    for _, sb in ipairs(sumBars) do
+        if sb.title then sb.title:SetFont(face, sz, flags) end
+        if sb.barText then sb.barText:SetFont(face, sz, flags) end
+    end
+    for _, r in ipairs(questRowsUI) do
+        if r.left then r.left:SetFont(face, sz, flags) end
+        if r.right then r.right:SetFont(face, math.max(9, sz - 1), flags) end
+    end
+    for _, r in ipairs(dropRowsUI) do
+        if r.left then r.left:SetFont(face, sz, flags) end
+        if r.right then r.right:SetFont(face, math.max(9, sz - 1), flags) end
+    end
+
+    for k, btn in pairs(fontButtons) do
+        if k == idx then btn:LockHighlight() else btn:UnlockHighlight() end
+    end
+end
+
+local function statusIcon(st)
+    if st == "completed" then
+        return ns.CHECK
+    elseif st == "alt_completed" then
+        return ns.CHECK_SMALL .. "|cff88ddff*|r"
+    elseif st == "active" then
+        return ns.ACTIVE_ICON
+    end
+    return ns.CROSS
+end
+
+local function questTagSuffix(q)
+    local t = {}
+    if q.starterItemId then t[#t + 1] = "|cffffd100[Drop]|r" end
+    if q.isPvP then t[#t + 1] = "|cffff5555[PvP]|r" end
+    if q.tagId == 1 then t[#t + 1] = "|cffff9933[Elite]|r"
+    elseif q.tagId == 81 then t[#t + 1] = "|cff66bbff[Dungeon]|r"
+    elseif q.tagId == 62 or q.tagId == 88 or q.tagId == 89 then t[#t + 1] = "|cffc77dff[Raid]|r" end
+    if #t == 0 then return "" end
+    return " " .. table.concat(t, " ")
+end
+
+-- ------------------------------------------------------------------ Tooltips (ohne Unicode-Sonderzeichen!)
+local function showQuestTooltip(owner, q, faction)
+    if not q then return end
+    local comp = ns.GetCompletionTable(faction)
+    local st = ns.GetQuestStatus(q, faction, comp)
+
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:AddDoubleLine(
+        string.format("|cffffd100[%d] %s|r", q.level or 0, q.name),
+        string.format("|cff888888#%d|r", q.id)
+    )
+
+    local stTxt = (st == "completed" and (ns.GREEN .. "Erledigt|r"))
+        or (st == "alt_completed" and (ns.CYAN .. "Als erledigt gewertet (Alternativquest)|r"))
+        or (st == "active" and (ns.GOLD .. "Im Questlog|r"))
+        or (ns.RED .. "Fehlt noch|r")
+    GameTooltip:AddDoubleLine("Status:", stTxt, 0.8, 0.8, 0.8)
+    GameTooltip:AddDoubleLine("Gebiet:", tostring(q.zoneName or "-"), 0.8, 0.8, 0.8, 1, 1, 1)
+
+    local starter = ns.GetQuestStarterText(q)
+    if starter ~= "" then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Queststart:", 1, 0.82, 0)
+        GameTooltip:AddLine("  " .. starter, 1, 1, 1, true)
+    end
+
+    local objLines = ns.GetQuestObjectivesText(q.id)
+    if objLines then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Ziel:", 1, 0.82, 0)
+        for i = 1, math.min(#objLines, 3) do
+            if objLines[i] and objLines[i] ~= "" then
+                GameTooltip:AddLine("  " .. objLines[i], 0.9, 0.9, 0.9, true)
+            end
+        end
+    end
+
+    local pre = q.preSingle or q.preGroup
+    if type(pre) == "table" and #pre > 0 then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Benötigte Vorquest:", 1, 0.82, 0)
+        for i = 1, math.min(#pre, 4) do
+            local pid = math.abs(pre[i])
+            local pq = ns.quests[pid]
+            local mark = comp[pid] and ns.CHECK_SMALL or ns.CROSS_SMALL
+            GameTooltip:AddLine(string.format("  %s %s (#%d)", mark, pq and pq.name or ("Quest #" .. pid), pid), 0.85, 0.85, 0.85)
+        end
+    end
+
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine("Shift-Klick: Quest in den Chat verlinken", 0.65, 0.85, 1)
+    GameTooltip:Show()
+end
+
+local function showDropTooltip(owner, dRec, faction)
+    if not dRec or not dRec.quest then return end
+    local q = dRec.quest
+    local comp = ns.GetCompletionTable(faction)
+    local st = ns.GetQuestStatus(q, faction, comp)
+
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:AddDoubleLine(
+        "|T" .. ns.GetItemIconSafe(dRec.itemId) .. ":16:16:0:0|t |cffffd100" .. dRec.itemName .. "|r",
+        string.format("|cff888888Item #%d|r", dRec.itemId)
+    )
+    GameTooltip:AddLine(dRec.kind == "starter"
+        and "|cff33ff66Startet beim Aufheben eine Quest|r"
+        or "|cff66ccffQuest-Gegenstand (Sammelziel)|r")
+
+    GameTooltip:AddLine(" ")
+    local stTxt = ns.IsStatusDone(st) and (ns.GREEN .. "Erledigt|r") or (ns.RED .. "Offen|r")
+    GameTooltip:AddDoubleLine(string.format("Quest: [%d] %s", q.level or 0, q.name), stTxt, 1, 0.82, 0)
+    GameTooltip:AddDoubleLine("Gebiet:", tostring(q.zoneName or "-"), 0.8, 0.8, 0.8, 1, 1, 1)
+
+    local sources = ns.GetDetailedItemDrops(dRec)
+    if #sources > 0 then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Drop-Quellen:", 1, 0.82, 0)
+        for i = 1, math.min(#sources, 10) do
+            local src = sources[i]
+            local loc = src.zone or ""
+            if src.x and src.y and src.x >= 0 and src.y >= 0 then
+                loc = string.format("%s (%.1f, %.1f)", loc ~= "" and loc or "", src.x, src.y)
+            end
+            local rStr = (src.rate and src.rate > 0) and string.format("|cff33ff66%.1f%%|r", src.rate)
+                or (src.kind == "object" and "|cffffd100Objekt|r" or "|cff9d9d9dDrop|r")
+            GameTooltip:AddDoubleLine(
+                "  - " .. src.name .. (loc ~= "" and (" |cff9d9d9d(" .. loc .. ")|r") or ""),
+                rStr, 1, 1, 1, 1, 1, 1
+            )
+        end
+        if #sources > 10 then
+            GameTooltip:AddLine(string.format("  ... +%d weitere Gegner", #sources - 10), 0.65, 0.65, 0.65)
+        end
+    end
+
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine("Klick: Gebiet im Hauptfenster öffnen · Shift-Klick: Itemlink in Chat", 0.65, 0.85, 1)
+    GameTooltip:Show()
+end
+
+-- ------------------------------------------------------------------ Linke Erfolgs-Seitenleiste (NUR Übersicht & Gebiete!)
+local function buildNavItems(summary)
+    wipe(navItems)
+    local db = DinoQuestfortschrittDB
+    local page = (db.ui.page == "zone") and "zone" or "summary"
+
+    -- 1. Gesamtübersicht mit echtem WoW-Pokal-Icon (kein Unicode-Stern!)
+    navItems[#navItems + 1] = {
+        kind     = "page",
+        page     = "summary",
+        label    = ns.ICON_TROPHY .. " Gesamtübersicht",
+        right    = ns.FormatPercent(summary.done, summary.total),
+        selected = (page == "summary"),
+    }
+
+    -- 2. Ausschließlich die WoW-Forever-Kategorien & Gebiete
+    for _, cRec in ipairs(ns.categories) do
+        local cs = summary.byCat[cRec.id]
+        if cs and cs.total > 0 then
+            local isOpen = expandedCats[cRec.id] and true or false
+            navItems[#navItems + 1] = {
+                kind   = "cat",
+                catId  = cRec.id,
+                label  = (isOpen and "[-] " or "[+] ") .. cRec.name,
+                right  = string.format("%d/%d", cs.zonesComplete, cs.zonesTotal),
+                isDone = (cs.done >= cs.total),
+            }
+            if isOpen then
+                for _, zRec in ipairs(cRec.zones) do
+                    local zs = summary.byZone[zRec.id]
+                    if zs and zs.total > 0 then
+                        local z100 = (zs.done >= zs.total)
+                        navItems[#navItems + 1] = {
+                            kind     = "zone",
+                            zoneId   = zRec.id,
+                            label    = zRec.name,
+                            right    = z100 and (ns.GREEN .. "100%|r") or ns.FormatPercent(zs.done, zs.total),
+                            isDone   = z100,
+                            selected = (page == "zone" and db.ui.selectedZone == zRec.id),
+                        }
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function updateNavList()
+    if not navScroll then return end
+    FauxScrollFrame_Update(navScroll, #navItems, NAV_NUM_ROWS, NAV_ROW_H)
+    local offset = FauxScrollFrame_GetOffset(navScroll)
+
+    for i = 1, NAV_NUM_ROWS do
+        local row = navRowsUI[i]
+        local item = navItems[i + offset]
+        if not item then
+            row:Hide()
+        else
+            row.data = item
+            row:Show()
+            row.selBg:SetShown(item.selected and true or false)
+            row.catBg:SetShown(item.kind == "cat" or item.kind == "page")
+
+            if item.kind == "zone" then
+                row.left:SetPoint("LEFT", 14, 0)
+                local mark = item.isDone and (ns.CHECK_SMALL .. " ") or (ns.ICON_DOT .. " ")
+                local col = item.selected and "|cffffea70" or (item.isDone and "|cff88ff99" or "|cffffffff")
+                row.left:SetText(mark .. col .. item.label .. "|r")
+                row.right:SetText("|cffcccccc" .. (item.right or "") .. "|r")
+            elseif item.kind == "cat" then
+                row.left:SetPoint("LEFT", 6, 0)
+                row.left:SetText("|cffffd100" .. item.label .. "|r")
+                row.right:SetText("|cff999999" .. (item.right or "") .. "|r")
+            else
+                row.left:SetPoint("LEFT", 6, 0)
+                local col = item.selected and "|cffffea70" or "|cff00d8ff"
+                row.left:SetText(col .. item.label .. "|r")
+                row.right:SetText("|cffffffff" .. (item.right or "") .. "|r")
+            end
+        end
+    end
+end
+
+-- ------------------------------------------------------------------ Hauptfenster rechts: Übersicht & Gebiet
+local function refreshSummaryPage(summary)
+    local isHorde = (summary.faction == "Horde")
+    local facName = isHorde and "Horde" or "Allianz"
+
+    sumHeroIcon:SetTexture(ns.TROPHY_ICON)
+    if summary.done >= summary.total and summary.total > 0 then
+        sumHeroIcon:SetDesaturated(false)
+        sumHeroTitle:SetText(ns.GOLD .. "Meister der Lehren von WoW Forever (" .. facName .. ") - 100%!|r")
+    else
+        sumHeroIcon:SetDesaturated(true)
+        sumHeroTitle:SetText("Quest-Erfolge in WoW Forever (" .. (isHorde and ns.HORDE_HEX or ns.ALLIANCE_HEX) .. facName .. "|r)")
+    end
+    sumHeroSub:SetText(string.format(
+        "|cffffffff%d / %d|r Quests erledigt (%s)  ·  |cff33ff66%d / %d|r Gebiete auf 100%%  ·  Noch |cffffaa44%d|r offen",
+        summary.done, summary.total, ns.FormatPercent(summary.done, summary.total),
+        summary.zonesComplete, summary.zonesTotal, summary.missing
+    ))
+
+    local idx = 0
+    for _, cRec in ipairs(ns.categories) do
+        local cs = summary.byCat[cRec.id]
+        if cs and cs.total > 0 and idx < #sumBars then
+            idx = idx + 1
+            local sb = sumBars[idx]
+            sb.catId = cRec.id
+            sb.firstZoneId = cRec.zones[1] and cRec.zones[1].id or nil
+            sb:Show()
+            sb.title:SetText(string.format("%s  |cff999999(%d/%d Gebiete 100%%)|r", cRec.name, cs.zonesComplete, cs.zonesTotal))
+            sb.bar:SetMinMaxValues(0, math.max(1, cs.total))
+            sb.bar:SetValue(cs.done)
+            if cs.done >= cs.total then
+                sb.bar:SetStatusBarColor(0.18, 0.76, 0.30)
+            elseif isHorde then
+                sb.bar:SetStatusBarColor(0.82, 0.24, 0.22)
+            else
+                sb.bar:SetStatusBarColor(0.22, 0.54, 0.90)
+            end
+            sb.barText:SetText(string.format("%d / %d  (%s)", cs.done, cs.total, ns.FormatPercent(cs.done, cs.total)))
+        end
+    end
+    for j = idx + 1, #sumBars do
+        sumBars[j]:Hide()
+    end
+end
+
+local function updateQuestRows()
+    if not questScroll then return end
+    FauxScrollFrame_Update(questScroll, #questRowsData, QUEST_NUM_ROWS, QUEST_ROW_H)
+    local offset = FauxScrollFrame_GetOffset(questScroll)
+
+    for i = 1, QUEST_NUM_ROWS do
+        local r = questRowsUI[i]
+        local d = questRowsData[i + offset]
+        if not d then
+            r:Hide()
+        else
+            r.data = d
+            r:Show()
+            local q = d.quest
+            local isDone = ns.IsStatusDone(d.status)
+            local col = isDone and "|cff80e88f" or (d.status == "active" and "|cffffe066" or "|cffffffff")
+            r.left:SetText(string.format("%s |cff999999[%d]|r %s%s|r%s",
+                statusIcon(d.status), q.level or 0, col, q.name, questTagSuffix(q)))
+            r.right:SetText("|cff9d9d9d" .. (d.starter or "") .. "|r")
+        end
+    end
+end
+
+local function refreshZonePage(summary)
+    local db = DinoQuestfortschrittDB
+    local selId = db.ui.selectedZone
+    if not selId or not summary.byZone[selId] or summary.byZone[selId].total == 0 then
+        local cz = ns.GetPlayerZoneId()
+        if cz and summary.byZone[cz] and summary.byZone[cz].total > 0 then
+            selId = cz
+        else
+            for _, cRec in ipairs(ns.categories) do
+                for _, zRec in ipairs(cRec.zones) do
+                    if summary.byZone[zRec.id] and summary.byZone[zRec.id].total > 0 then
+                        selId = zRec.id
+                        break
+                    end
+                end
+                if selId then break end
+            end
+        end
+        db.ui.selectedZone = selId
+    end
+
+    local zRec = selId and ns.zones[selId]
+    local zs   = selId and summary.byZone[selId]
+    local qFilter = db.ui.questFilter or "missing"
+    local qNorm   = ns.norm(questSearchTxt)
+
+    for k, b in pairs(questFilterBtns) do
+        if k == qFilter then b:LockHighlight() else b:UnlockHighlight() end
+    end
+
+    wipe(questRowsData)
+    if not zRec or not zs then
+        zoneAchTitle:SetText("Kein Gebiet ausgewählt")
+        zoneAchSub:SetText("")
+        zoneAchPct:SetText("0%")
+        updateQuestRows()
+        return
+    end
+
+    local is100 = (zs.done >= zs.total)
+    zoneAchTitle:SetText(zRec.name)
+    zoneAchPct:SetText(ns.FormatPercent(zs.done, zs.total))
+
+    if is100 then
+        setBoxBackdrop(zoneAchFrame, 0.16, 0.14, 0.05, 0.90, 0.95, 0.78, 0.20)
+        zoneAchIcon:SetDesaturated(false)
+        zoneAchPct:SetTextColor(0.25, 1.0, 0.40)
+        zoneAchSub:SetText(string.format("%s100%% abgeschlossen! Alle %d Quests erledigt.|r", ns.GREEN, zs.total))
+    else
+        setBoxBackdrop(zoneAchFrame, 0.08, 0.09, 0.12, 0.85, 0.48, 0.48, 0.48)
+        zoneAchIcon:SetDesaturated(true)
+        zoneAchPct:SetTextColor(1, 0.82, 0)
+        zoneAchSub:SetText(string.format(
+            "|cffffffff%d / %d|r erledigt  ·  Noch |cffffaa44%d|r Quests fehlen bis 100%%",
+            zs.done, zs.total, zs.missing
+        ))
+    end
+
+    local comp = ns.GetCompletionTable(summary.faction)
+    for _, q in ipairs(zRec.quests) do
+        if ns.IsQuestIncludedForFaction(q, summary.faction) then
+            local st = ns.GetQuestStatus(q, summary.faction, comp)
+            local isDone = ns.IsStatusDone(st)
+            if (qFilter == "all")
+                or (qFilter == "missing" and not isDone)
+                or (qFilter == "completed" and isDone)
+            then
+                if qNorm == "" or q.normName:find(qNorm, 1, true) or tostring(q.id) == qNorm then
+                    questRowsData[#questRowsData + 1] = {
+                        quest   = q,
+                        status  = st,
+                        starter = ns.GetQuestStarterText(q),
+                    }
+                end
+            end
+        end
+    end
+
+    updateQuestRows()
+end
+
+-- ------------------------------------------------------------------ Extra-Fenster 1: Quest-Drops
+local function updateDropRows()
+    if not dropScroll then return end
+    FauxScrollFrame_Update(dropScroll, #dropRowsData, DROP_NUM_ROWS, DROP_ROW_H)
+    local offset = FauxScrollFrame_GetOffset(dropScroll)
+
+    for i = 1, DROP_NUM_ROWS do
+        local r = dropRowsUI[i]
+        local d = dropRowsData[i + offset]
+        if not d then
+            r:Hide()
+        else
+            r.data = d
+            r:Show()
+            local dRec = d.drop
+            local q = dRec.quest
+            r.icon:SetTexture(ns.GetItemIconSafe(dRec.itemId))
+            local tag = (dRec.kind == "starter") and "|cffffd100[Start]|r" or "|cff66ccff[Ziel]|r"
+            local col = ns.IsStatusDone(d.status) and "|cff80e88f" or "|cffffffff"
+            r.left:SetText(string.format("%s %s%s|r %s |cff999999- %s (%s)|r",
+                statusIcon(d.status), col, dRec.itemName, tag, q.name, q.zoneName or "-"))
+
+            local src = dRec.bestSourceName or ""
+            if dRec.bestRate and dRec.bestRate > 0 then
+                src = src .. (src ~= "" and " · " or "") .. string.format("|cff33ff66%.1f%%|r", dRec.bestRate)
+            end
+            r.right:SetText(src)
+        end
+    end
+end
+
+local function refreshDropsWindow()
+    if not dropsFrame or not dropsFrame:IsShown() or not DinoQuestfortschrittDB then return end
+    if not ns.scannerReady then
+        if dropCountText then dropCountText:SetText("Questie-Datenbank lädt...") end
+        return
+    end
+
+    local db = DinoQuestfortschrittDB
+    local vf = ns.GetViewFaction()
+    local dMode   = db.ui.dropMode or "starter"
+    local dFilter = db.ui.dropFilter or "missing"
+    local qNorm   = ns.norm(dropSearchTxt)
+    local comp    = ns.GetCompletionTable(vf)
+
+    for k, b in pairs(dropModeBtns) do
+        if k == dMode then b:LockHighlight() else b:UnlockHighlight() end
+    end
+    for k, b in pairs(dropStatBtns) do
+        if k == dFilter then b:LockHighlight() else b:UnlockHighlight() end
+    end
+
+    wipe(dropRowsData)
+    for i = 1, #ns.drops do
+        local dRec = ns.drops[i]
+        local q = dRec.quest
+        if (dMode == "all" or dRec.kind == dMode) and ns.IsQuestIncludedForFaction(q, vf) then
+            local st = ns.GetQuestStatus(q, vf, comp)
+            local isDone = ns.IsStatusDone(st)
+            if (dFilter == "all")
+                or (dFilter == "missing" and not isDone)
+                or (dFilter == "completed" and isDone)
+            then
+                if qNorm == "" or dRec.normSearch:find(qNorm, 1, true) then
+                    dropRowsData[#dropRowsData + 1] = { drop = dRec, status = st }
+                end
+            end
+        end
+    end
+
+    if dropCountText then
+        dropCountText:SetText(string.format("%s · %d Quest-Drops angezeigt", ns.GetFactionLabel(vf), #dropRowsData))
+    end
+    updateDropRows()
+end
+
+local function buildDropsWindow()
+    if dropsFrame then return end
+
+    dropsFrame = CreateFrame("Frame", "DinoQuestfortschrittDropsFrame", UIParent, BACKDROP)
+    dropsFrame:SetSize(DROPS_W, DROPS_H)
+    dropsFrame:SetPoint("CENTER", 60, -20)
+    dropsFrame:SetFrameStrata("DIALOG")
+    dropsFrame:EnableMouse(true)
+    dropsFrame:SetMovable(true)
+    dropsFrame:SetClampedToScreen(true)
+    dropsFrame:RegisterForDrag("LeftButton")
+    dropsFrame:SetScript("OnDragStart", dropsFrame.StartMoving)
+    dropsFrame:SetScript("OnDragStop", dropsFrame.StopMovingOrSizing)
+    dropsFrame:SetScript("OnShow", refreshDropsWindow)
+    setDialogBackdrop(dropsFrame)
+    tinsert(UISpecialFrames, "DinoQuestfortschrittDropsFrame")
+
+    local closeBtn = CreateFrame("Button", nil, dropsFrame, "UIPanelCloseButton")
+    closeBtn:SetPoint("TOPRIGHT", -5, -5)
+
+    local hdr = dropsFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    hdr:SetPoint("TOPLEFT", 18, -16)
+    hdr:SetText(ns.ICON_DROPS .. " Quest-Drops (WoW Forever)")
+
+    local function setDM(m)
+        DinoQuestfortschrittDB.ui.dropMode = m
+        resetScroll(dropScroll)
+        refreshDropsWindow()
+    end
+    local bStart = makeBtn(dropsFrame, "Starter-Drops", 104, 21)
+    bStart:SetPoint("TOPLEFT", 16, -44)
+    bStart:SetScript("OnClick", function() setDM("starter") end)
+
+    local bObj = makeBtn(dropsFrame, "Sammel-Drops", 104, 21)
+    bObj:SetPoint("LEFT", bStart, "RIGHT", 4, 0)
+    bObj:SetScript("OnClick", function() setDM("objective") end)
+
+    local bAllM = makeBtn(dropsFrame, "Beide", 56, 21)
+    bAllM:SetPoint("LEFT", bObj, "RIGHT", 4, 0)
+    bAllM:SetScript("OnClick", function() setDM("all") end)
+    dropModeBtns.starter, dropModeBtns.objective, dropModeBtns.all = bStart, bObj, bAllM
+
+    local function setDF(f)
+        DinoQuestfortschrittDB.ui.dropFilter = f
+        resetScroll(dropScroll)
+        refreshDropsWindow()
+    end
+    local bfMiss = makeBtn(dropsFrame, "Offen " .. ns.CROSS_SMALL, 74, 21)
+    bfMiss:SetPoint("LEFT", bAllM, "RIGHT", 10, 0)
+    bfMiss:SetScript("OnClick", function() setDF("missing") end)
+
+    local bfAll = makeBtn(dropsFrame, "Alle", 52, 21)
+    bfAll:SetPoint("LEFT", bfMiss, "RIGHT", 4, 0)
+    bfAll:SetScript("OnClick", function() setDF("all") end)
+    dropStatBtns.missing, dropStatBtns.all = bfMiss, bfAll
+
+    local sb = makeSearchBox(dropsFrame, "DinoQFDropSearch", 165, "Item / Mob / Gebiet...", function(txt)
+        dropSearchTxt = txt
+        resetScroll(dropScroll)
+        refreshDropsWindow()
+    end)
+    sb:SetPoint("TOPRIGHT", -18, -44)
+
+    local listBox = CreateFrame("Frame", nil, dropsFrame, BACKDROP)
+    listBox:SetPoint("TOPLEFT", 16, -70)
+    listBox:SetPoint("BOTTOMRIGHT", -16, 34)
+    setBoxBackdrop(listBox, 0.05, 0.05, 0.07, 0.78, 0.45, 0.45, 0.45)
+
+    dropScroll = CreateFrame("ScrollFrame", "DinoQFDropsScroll", listBox, "FauxScrollFrameTemplate")
+    dropScroll:SetPoint("TOPLEFT", 4, -5)
+    dropScroll:SetPoint("BOTTOMRIGHT", -26, 5)
+    dropScroll:SetScript("OnVerticalScroll", function(self, offset)
+        FauxScrollFrame_OnVerticalScroll(self, offset, DROP_ROW_H, updateDropRows)
+    end)
+
+    for i = 1, DROP_NUM_ROWS do
+        local r = CreateFrame("Button", nil, listBox)
+        r:SetHeight(DROP_ROW_H)
+        r:SetPoint("TOPLEFT", 8, -6 - (i - 1) * DROP_ROW_H)
+        r:SetPoint("RIGHT", -28, 0)
+        r:RegisterForClicks("LeftButtonUp")
+
+        if i % 2 == 0 then
+            local st = r:CreateTexture(nil, "BACKGROUND")
+            st:SetAllPoints()
+            st:SetColorTexture(1, 1, 1, 0.03)
+        end
+
+        local hl = r:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints()
+        hl:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+        hl:SetBlendMode("ADD")
+        hl:SetAlpha(0.45)
+
+        r.icon = r:CreateTexture(nil, "ARTWORK")
+        r.icon:SetSize(18, 18)
+        r.icon:SetPoint("LEFT", 2, 0)
+        r.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+
+        r.right = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        r.right:SetPoint("RIGHT", -4, 0)
+        r.right:SetWidth(175)
+        r.right:SetJustifyH("RIGHT")
+        if r.right.SetWordWrap then r.right:SetWordWrap(false) end
+
+        r.left = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        r.left:SetPoint("LEFT", r.icon, "RIGHT", 6, 0)
+        r.left:SetPoint("RIGHT", r.right, "LEFT", -6, 0)
+        r.left:SetJustifyH("LEFT")
+        if r.left.SetWordWrap then r.left:SetWordWrap(false) end
+
+        r:SetScript("OnClick", function(self)
+            if not self.data or not self.data.drop then return end
+            local dRec = self.data.drop
+            if IsModifiedClick("CHATLINK") then
+                ns.TryInsertItemLink(dRec.itemId, dRec.itemName)
+            elseif dRec.quest and dRec.quest.zoneId then
+                ns.ShowUI()
+                ns.JumpToZone(dRec.quest.zoneId)
+            end
+        end)
+        r:SetScript("OnEnter", function(self)
+            if self.data and self.data.drop then
+                showDropTooltip(self, self.data.drop, ns.GetViewFaction())
+            end
+        end)
+        r:SetScript("OnLeave", GameTooltip_Hide)
+
+        dropRowsUI[i] = r
+    end
+
+    dropCountText = dropsFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    dropCountText:SetPoint("BOTTOMLEFT", 18, 14)
+
+    applyFontSize()
+    dropsFrame:Hide()
+end
+
+-- ------------------------------------------------------------------ Extra-Fenster 2: Einstellungen
+local function refreshSettingsWindow()
+    if not settingsFrame or not settingsFrame:IsShown() or not DinoQuestfortschrittDB then return end
+    local db = DinoQuestfortschrittDB
+    local vf = ns.GetViewFaction()
+
+    for fKey, b in pairs(factionChoiceBtns) do
+        if fKey == vf then b:LockHighlight() else b:UnlockHighlight() end
+    end
+    for k, chk in pairs(settingsChecks) do
+        if k == "minimapShow" then
+            chk:SetChecked(not db.minimap.hide)
+        else
+            chk:SetChecked(db.settings[k] and true or false)
+        end
+    end
+
+    if charInfoText then
+        local list = {}
+        for _, cRec in pairs(db.chars or {}) do
+            if cRec.faction == vf then
+                local n = 0
+                for _, v in pairs(cRec.completed or {}) do if v then n = n + 1 end end
+                local rcLabel = ((cRec.race and cRec.race ~= "") and (cRec.race .. " ") or "") .. (cRec.class or "")
+                list[#list + 1] = string.format("- %s (Stufe %d %s): %d Quests", cRec.name or "?", cRec.level or 1, rcLabel, n)
+            end
+        end
+        table.sort(list)
+        charInfoText:SetText(#list > 0
+            and table.concat(list, "\n")
+            or "|cff888888Noch kein Charakter dieser Fraktion eingeloggt.|r")
+    end
+end
+
+local function buildSettingsWindow()
+    if settingsFrame then return end
+
+    settingsFrame = CreateFrame("Frame", "DinoQuestfortschrittSettingsFrame", UIParent, BACKDROP)
+    settingsFrame:SetSize(SET_W, SET_H)
+    settingsFrame:SetPoint("CENTER", 80, 10)
+    settingsFrame:SetFrameStrata("DIALOG")
+    settingsFrame:EnableMouse(true)
+    settingsFrame:SetMovable(true)
+    settingsFrame:SetClampedToScreen(true)
+    settingsFrame:RegisterForDrag("LeftButton")
+    settingsFrame:SetScript("OnDragStart", settingsFrame.StartMoving)
+    settingsFrame:SetScript("OnDragStop", settingsFrame.StopMovingOrSizing)
+    settingsFrame:SetScript("OnShow", refreshSettingsWindow)
+    setDialogBackdrop(settingsFrame)
+    tinsert(UISpecialFrames, "DinoQuestfortschrittSettingsFrame")
+
+    local closeBtn = CreateFrame("Button", nil, settingsFrame, "UIPanelCloseButton")
+    closeBtn:SetPoint("TOPRIGHT", -5, -5)
+
+    local hdr = settingsFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    hdr:SetPoint("TOPLEFT", 18, -16)
+    hdr:SetText(ns.ICON_GEAR .. " Einstellungen")
+
+    local box = CreateFrame("Frame", nil, settingsFrame, BACKDROP)
+    box:SetPoint("TOPLEFT", 16, -42)
+    box:SetPoint("BOTTOMRIGHT", -16, 44)
+    setBoxBackdrop(box, 0.05, 0.05, 0.07, 0.78, 0.45, 0.45, 0.45)
+
+    local fHdr = box:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    fHdr:SetPoint("TOPLEFT", 12, -10)
+    fHdr:SetText("Gewählte Fraktion (1 Fortschrittsbalken):")
+
+    local bAlli = makeBtn(box, ns.ICON_ALLIANCE .. " Allianz", 115, 23)
+    bAlli:SetPoint("TOPLEFT", 12, -30)
+    bAlli:SetScript("OnClick", function() ns.SetViewFaction("Alliance") end)
+
+    local bHord = makeBtn(box, ns.ICON_HORDE .. " Horde", 115, 23)
+    bHord:SetPoint("LEFT", bAlli, "RIGHT", 8, 0)
+    bHord:SetScript("OnClick", function() ns.SetViewFaction("Horde") end)
+    factionChoiceBtns.Alliance, factionChoiceBtns.Horde = bAlli, bHord
+
+    local opts = {
+        { key = "hidePvP",              label = "PvP- & Schlachtfeld-Quests ausblenden" },
+        { key = "showQuestDrops",       label = "Quest-Drops-Button & Übersicht aktivieren" },
+        { key = "hideEvents",           label = "Saisonale Feiertags-Quests ausblenden" },
+        { key = "countExclusiveAsDone", label = "Alternativ- & Breadcrumb-Quests für 100% mitzählen" },
+        { key = "onlyCurrentChar",      label = "Nur aktuellen Charakter statt Fraktions-Sammlung zählen" },
+        { key = "minimapShow",          label = "Minimap-Button anzeigen" },
+    }
+
+    local y = -62
+    for _, o in ipairs(opts) do
+        local chk = CreateFrame("CheckButton", nil, box, "UICheckButtonTemplate")
+        chk:SetSize(24, 24)
+        chk:SetPoint("TOPLEFT", 10, y)
+
+        local lbl = chk:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        lbl:SetPoint("LEFT", chk, "RIGHT", 4, 0)
+        lbl:SetText(o.label)
+
+        chk:SetScript("OnClick", function(self)
+            local v = self:GetChecked() and true or false
+            if o.key == "minimapShow" then
+                DinoQuestfortschrittDB.minimap.hide = not v
+                if ns.UpdateMinimapButton then ns.UpdateMinimapButton() end
+            else
+                DinoQuestfortschrittDB.settings[o.key] = v
+                if o.key == "showQuestDrops" and not v and dropsFrame and dropsFrame:IsShown() then
+                    dropsFrame:Hide()
+                end
+                ns.InvalidateStats()
+            end
+            ns.RefreshUI()
+        end)
+        settingsChecks[o.key] = chk
+        y = y - 26
+    end
+
+    local cHdr = box:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    cHdr:SetPoint("TOPLEFT", 12, y - 6)
+    cHdr:SetText("Gespeicherte Charaktere dieser Fraktion:")
+
+    charInfoText = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    charInfoText:SetPoint("TOPLEFT", 12, y - 22)
+    charInfoText:SetPoint("RIGHT", -12, 0)
+    charInfoText:SetJustifyH("LEFT")
+
+    local bSync = makeBtn(settingsFrame, "Quests jetzt neu abgleichen", 190, 22)
+    bSync:SetPoint("BOTTOMRIGHT", -16, 14)
+    bSync:SetScript("OnClick", function()
+        local added = ns.SyncCompletedQuests()
+        ns.InvalidateStats()
+        ns.RefreshUI()
+        ns.Print(string.format("Queststand abgeglichen (%d neue Quests übernommen).", added))
+    end)
+
+    settingsFrame:Hide()
+end
+
+-- ------------------------------------------------------------------ Haupt-Refresh (alle offenen Fenster)
+function ns.RefreshUI()
+    if not DinoQuestfortschrittDB then return end
+    local db = DinoQuestfortschrittDB
+    local viewFac = ns.GetViewFaction()
+    local isHorde = (viewFac == "Horde")
+
+    if frame and frame:IsShown() then
+        if openDropsBtn then
+            openDropsBtn:SetShown(db.settings.showQuestDrops and true or false)
+        end
+
+        if not ns.scannerReady then
+            topBar:SetMinMaxValues(0, math.max(1, ns.scanTotal))
+            topBar:SetValue(ns.scanProgress)
+            topBar:SetStatusBarColor(0.20, 0.65, 0.85)
+            topBarText:SetText(string.format("Questie-Datenbank für WoW Forever lädt... (%d / %d)", ns.scanProgress, ns.scanTotal))
+        else
+            local summary = ns.GetFactionSummary(viewFac)
+            topBar:SetMinMaxValues(0, math.max(1, summary.total))
+            topBar:SetValue(summary.done)
+            if summary.done >= summary.total and summary.total > 0 then
+                topBar:SetStatusBarColor(0.18, 0.78, 0.30)
+            elseif isHorde then
+                topBar:SetStatusBarColor(0.85, 0.22, 0.20)
+            else
+                topBar:SetStatusBarColor(0.20, 0.52, 0.92)
+            end
+            topBarText:SetText(string.format(
+                "Gesamt (%s):  %d / %d Quests  (%s)   ·   %d / %d Gebiete auf 100%%",
+                isHorde and "Horde" or "Allianz",
+                summary.done, summary.total, ns.FormatPercent(summary.done, summary.total),
+                summary.zonesComplete, summary.zonesTotal
+            ))
+
+            local _, _, rName, cName = ns.GetActiveRaceClassForFaction(viewFac)
+            local rcInfo = ""
+            if rName ~= "" or cName ~= "" then
+                rcInfo = " · " .. (rName ~= "" and (rName .. " ") or "") .. cName
+            end
+            local filterTag = db.settings.hidePvP and " · PvP ausgeblendet" or ""
+            topSubText:SetText("WoW Forever" .. rcInfo .. filterTag)
+
+            local page = (db.ui.page == "zone") and "zone" or "summary"
+            if gesamtBtn then
+                if page == "summary" then gesamtBtn:LockHighlight() else gesamtBtn:UnlockHighlight() end
+            end
+
+            buildNavItems(summary)
+            updateNavList()
+
+            rightPanels.summary:SetShown(page == "summary")
+            rightPanels.zone:SetShown(page == "zone")
+
+            if page == "summary" then
+                refreshSummaryPage(summary)
+            else
+                refreshZonePage(summary)
+            end
+
+            if footerText then
+                footerText:SetText(string.format("WoW Forever · %d Quests erfasst · /dqf", #ns.questList))
+            end
+        end
+    end
+
+    refreshDropsWindow()
+    refreshSettingsWindow()
+end
+
+-- ------------------------------------------------------------------ Hauptfenster aufbauen
+local function buildSummaryPanel(parent)
+    local p = CreateFrame("Frame", nil, parent)
+    p:SetAllPoints()
+
+    local hero = CreateFrame("Frame", nil, p, BACKDROP)
+    hero:SetPoint("TOPLEFT", 0, 0)
+    hero:SetPoint("TOPRIGHT", 0, 0)
+    hero:SetHeight(56)
+    setBoxBackdrop(hero, 0.12, 0.11, 0.08, 0.88, 0.85, 0.70, 0.25)
+
+    sumHeroIcon = hero:CreateTexture(nil, "ARTWORK")
+    sumHeroIcon:SetSize(38, 38)
+    sumHeroIcon:SetPoint("LEFT", 10, 0)
+    sumHeroIcon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+
+    sumHeroTitle = hero:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    sumHeroTitle:SetPoint("TOPLEFT", sumHeroIcon, "TOPRIGHT", 10, -3)
+    sumHeroTitle:SetJustifyH("LEFT")
+
+    sumHeroSub = hero:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    sumHeroSub:SetPoint("TOPLEFT", sumHeroTitle, "BOTTOMLEFT", 0, -4)
+    sumHeroSub:SetJustifyH("LEFT")
+
+    for i = 1, 7 do
+        local card = CreateFrame("Button", nil, p, BACKDROP)
+        card:SetHeight(42)
+        card:SetPoint("TOPLEFT", 0, -64 - (i - 1) * 46)
+        card:SetPoint("TOPRIGHT", 0, -64 - (i - 1) * 46)
+        setBoxBackdrop(card, 0.07, 0.08, 0.10, 0.78, 0.42, 0.42, 0.42)
+        card:RegisterForClicks("LeftButtonUp")
+
+        card.title = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        card.title:SetPoint("TOPLEFT", 10, -5)
+        card.title:SetJustifyH("LEFT")
+
+        local barBg = CreateFrame("Frame", nil, card, BACKDROP)
+        barBg:SetPoint("TOPLEFT", 8, -20)
+        barBg:SetPoint("BOTTOMRIGHT", -8, 5)
+        setBoxBackdrop(barBg, 0.02, 0.02, 0.03, 0.85, 0.30, 0.30, 0.30)
+
+        local bar = CreateFrame("StatusBar", nil, barBg)
+        bar:SetPoint("TOPLEFT", 2, -2)
+        bar:SetPoint("BOTTOMRIGHT", -2, 2)
+        bar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+        card.bar = bar
+
+        card.barText = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        card.barText:SetPoint("CENTER")
+
+        card:SetScript("OnClick", function(self)
+            if self.catId then expandedCats[self.catId] = true end
+            if self.firstZoneId then ns.JumpToZone(self.firstZoneId) end
+        end)
+
+        sumBars[i] = card
+    end
+
+    return p
+end
+
+local function buildZonePanel(parent)
+    local p = CreateFrame("Frame", nil, parent)
+    p:SetAllPoints()
+
+    zoneAchFrame = CreateFrame("Frame", nil, p, BACKDROP)
+    zoneAchFrame:SetPoint("TOPLEFT", 0, 0)
+    zoneAchFrame:SetPoint("TOPRIGHT", 0, 0)
+    zoneAchFrame:SetHeight(54)
+    setBoxBackdrop(zoneAchFrame, 0.08, 0.09, 0.12, 0.85, 0.50, 0.50, 0.50)
+
+    zoneAchIcon = zoneAchFrame:CreateTexture(nil, "ARTWORK")
+    zoneAchIcon:SetSize(36, 36)
+    zoneAchIcon:SetPoint("LEFT", 10, 0)
+    zoneAchIcon:SetTexture(ns.TROPHY_ICON)
+    zoneAchIcon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+
+    zoneAchPct = zoneAchFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
+    zoneAchPct:SetPoint("RIGHT", -14, 0)
+    zoneAchPct:SetJustifyH("RIGHT")
+
+    zoneAchTitle = zoneAchFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    zoneAchTitle:SetPoint("TOPLEFT", zoneAchIcon, "TOPRIGHT", 10, -3)
+    zoneAchTitle:SetPoint("RIGHT", zoneAchPct, "LEFT", -10, 0)
+    zoneAchTitle:SetJustifyH("LEFT")
+
+    zoneAchSub = zoneAchFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    zoneAchSub:SetPoint("TOPLEFT", zoneAchTitle, "BOTTOMLEFT", 0, -4)
+    zoneAchSub:SetJustifyH("LEFT")
+
+    local function setQF(mode)
+        DinoQuestfortschrittDB.ui.questFilter = mode
+        resetScroll(questScroll)
+        ns.RefreshUI()
+    end
+    local bMiss = makeBtn(p, "Fehlt " .. ns.CROSS_SMALL, 78, 21)
+    bMiss:SetPoint("TOPLEFT", 0, -60)
+    bMiss:SetScript("OnClick", function() setQF("missing") end)
+
+    local bAll = makeBtn(p, "Alle", 58, 21)
+    bAll:SetPoint("LEFT", bMiss, "RIGHT", 4, 0)
+    bAll:SetScript("OnClick", function() setQF("all") end)
+
+    local bDone = makeBtn(p, "Erledigt " .. ns.CHECK_SMALL, 88, 21)
+    bDone:SetPoint("LEFT", bAll, "RIGHT", 4, 0)
+    bDone:SetScript("OnClick", function() setQF("completed") end)
+    questFilterBtns.missing, questFilterBtns.all, questFilterBtns.completed = bMiss, bAll, bDone
+
+    local sb = makeSearchBox(p, "DinoQFQuestSearch", 175, "Quest suchen...", function(txt)
+        questSearchTxt = txt
+        resetScroll(questScroll)
+        ns.RefreshUI()
+    end)
+    sb:SetPoint("TOPRIGHT", -2, -60)
+
+    local listBox = CreateFrame("Frame", nil, p, BACKDROP)
+    listBox:SetPoint("TOPLEFT", 0, -86)
+    listBox:SetPoint("BOTTOMRIGHT", 0, 0)
+    setBoxBackdrop(listBox, 0.05, 0.05, 0.07, 0.72, 0.42, 0.42, 0.42)
+
+    questScroll = CreateFrame("ScrollFrame", "DinoQFZoneQuestScroll", listBox, "FauxScrollFrameTemplate")
+    questScroll:SetPoint("TOPLEFT", 4, -5)
+    questScroll:SetPoint("BOTTOMRIGHT", -26, 5)
+    questScroll:SetScript("OnVerticalScroll", function(self, offset)
+        FauxScrollFrame_OnVerticalScroll(self, offset, QUEST_ROW_H, updateQuestRows)
+    end)
+
+    for i = 1, QUEST_NUM_ROWS do
+        local r = CreateFrame("Button", nil, listBox)
+        r:SetHeight(QUEST_ROW_H)
+        r:SetPoint("TOPLEFT", 8, -6 - (i - 1) * QUEST_ROW_H)
+        r:SetPoint("RIGHT", -28, 0)
+        r:RegisterForClicks("LeftButtonUp")
+
+        if i % 2 == 0 then
+            local st = r:CreateTexture(nil, "BACKGROUND")
+            st:SetAllPoints()
+            st:SetColorTexture(1, 1, 1, 0.03)
+        end
+
+        local hl = r:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints()
+        hl:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+        hl:SetBlendMode("ADD")
+        hl:SetAlpha(0.45)
+
+        r.right = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        r.right:SetPoint("RIGHT", -4, 0)
+        r.right:SetWidth(155)
+        r.right:SetJustifyH("RIGHT")
+        if r.right.SetWordWrap then r.right:SetWordWrap(false) end
+
+        r.left = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        r.left:SetPoint("LEFT", 2, 0)
+        r.left:SetPoint("RIGHT", r.right, "LEFT", -6, 0)
+        r.left:SetJustifyH("LEFT")
+        if r.left.SetWordWrap then r.left:SetWordWrap(false) end
+
+        r:SetScript("OnClick", function(self)
+            if self.data and self.data.quest and IsModifiedClick("CHATLINK") then
+                ns.TryInsertQuestLink(self.data.quest.id, self.data.quest.name, self.data.quest.level)
+            end
+        end)
+        r:SetScript("OnEnter", function(self)
+            if self.data and self.data.quest then
+                showQuestTooltip(self, self.data.quest, ns.GetViewFaction())
+            end
+        end)
+        r:SetScript("OnLeave", GameTooltip_Hide)
+
+        questRowsUI[i] = r
+    end
+
+    return p
+end
+
+local function buildMainWindow()
+    if frame then return end
+
+    frame = CreateFrame("Frame", "DinoQuestfortschrittFrame", UIParent, BACKDROP)
+    frame:SetSize(W, H)
+    frame:SetPoint("CENTER")
+    frame:SetFrameStrata("HIGH")
+    frame:EnableMouse(true)
+    frame:SetMovable(true)
+    frame:SetClampedToScreen(true)
+    frame:RegisterForDrag("LeftButton")
+    frame:SetScript("OnDragStart", frame.StartMoving)
+    frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
+    frame:SetScript("OnShow", function()
+        ns.SyncCompletedQuests()
+        ns.InvalidateStats()
+        ns.RefreshUI()
+    end)
+    setDialogBackdrop(frame)
+    tinsert(UISpecialFrames, "DinoQuestfortschrittFrame")
+
+    local closeBtn = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
+    closeBtn:SetPoint("TOPRIGHT", -5, -5)
+
+    -- Türkis-blaues Dino-Logo oben links
+    local badge = CreateFrame("Frame", nil, frame, BACKDROP)
+    badge:SetSize(54, 54)
+    badge:SetPoint("TOPLEFT", 16, -15)
+    if badge.SetBackdrop then
+        badge:SetBackdrop({
+            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+            edgeSize = 14,
+            insets = { left = 3, right = 3, top = 3, bottom = 3 },
+        })
+        badge:SetBackdropBorderColor(0.0, 0.82, 0.95, 1)
+    end
+    local dinoTex = badge:CreateTexture(nil, "ARTWORK")
+    dinoTex:SetPoint("TOPLEFT", 4, -4)
+    dinoTex:SetPoint("BOTTOMRIGHT", -4, 4)
+    dinoTex:SetTexture(ns.DINO_ICON)
+
+    local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", badge, "TOPRIGHT", 12, -2)
+    title:SetText("Dino's Questfortschritt")
+
+    topSubText = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    topSubText:SetPoint("LEFT", title, "RIGHT", 8, 0)
+    topSubText:SetText("WoW Forever · Ohne Klassenquests")
+
+    -- 3 Schriftgrößen-Buttons (A-, A, A+) + Gesamt-Button oben rechts (Fraktionswechsel nur in Einstellungen!)
+    local prevFontBtn
+    for _, info in ipairs({ { 3, "A+", "Groß" }, { 2, "A", "Normal" }, { 1, "A-", "Klein" } }) do
+        local fb = makeBtn(frame, info[2], 26, 20)
+        if not prevFontBtn then
+            fb:SetPoint("TOPRIGHT", -38, -16)
+        else
+            fb:SetPoint("RIGHT", prevFontBtn, "LEFT", -2, 0)
+        end
+        fb:SetScript("OnClick", function()
+            DinoQuestfortschrittDB.settings.fontSize = info[1]
+            applyFontSize()
+            ns.RefreshUI()
+        end)
+        fb:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:AddLine("Schriftgröße: " .. info[3], 1, 0.82, 0)
+            GameTooltip:Show()
+        end)
+        fb:SetScript("OnLeave", GameTooltip_Hide)
+        fontButtons[info[1]] = fb
+        prevFontBtn = fb
+    end
+
+    gesamtBtn = makeBtn(frame, ns.ICON_TROPHY .. " Gesamt", 96, 20)
+    gesamtBtn:SetPoint("RIGHT", prevFontBtn, "LEFT", -8, 0)
+    gesamtBtn:SetScript("OnClick", function()
+        DinoQuestfortschrittDB.ui.page = "summary"
+        ns.RefreshUI()
+    end)
+    gesamtBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Gesamtübersicht anzeigen", 1, 0.82, 0)
+        GameTooltip:Show()
+    end)
+    gesamtBtn:SetScript("OnLeave", GameTooltip_Hide)
+
+    -- GENAU 1 BREITER ERFOLGS-FORTSCHRITTSBALKEN OBEN
+    local barBox = CreateFrame("Frame", nil, frame, BACKDROP)
+    barBox:SetPoint("TOPLEFT", badge, "TOPRIGHT", 10, -24)
+    barBox:SetPoint("TOPRIGHT", -18, -39)
+    barBox:SetHeight(26)
+    setBoxBackdrop(barBox, 0.02, 0.02, 0.03, 0.85, 0.65, 0.55, 0.25)
+
+    topBar = CreateFrame("StatusBar", nil, barBox)
+    topBar:SetPoint("TOPLEFT", 3, -3)
+    topBar:SetPoint("BOTTOMRIGHT", -3, 3)
+    topBar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+
+    topBarText = topBar:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    topBarText:SetPoint("CENTER")
+
+    -- Linke Seitenleiste (reine Erfolgs-Kategorien & Gebiete, OHNE Quest-Drops/Einstellungen!)
+    local navBox = CreateFrame("Frame", nil, frame, BACKDROP)
+    navBox:SetPoint("TOPLEFT", 16, -78)
+    navBox:SetPoint("BOTTOMLEFT", 16, 42)
+    navBox:SetWidth(236)
+    setBoxBackdrop(navBox, 0.05, 0.05, 0.07, 0.82, 0.45, 0.45, 0.45)
+
+    navScroll = CreateFrame("ScrollFrame", "DinoQFNavScroll", navBox, "FauxScrollFrameTemplate")
+    navScroll:SetPoint("TOPLEFT", 4, -5)
+    navScroll:SetPoint("BOTTOMRIGHT", -26, 5)
+    navScroll:SetScript("OnVerticalScroll", function(self, offset)
+        FauxScrollFrame_OnVerticalScroll(self, offset, NAV_ROW_H, updateNavList)
+    end)
+
+    for i = 1, NAV_NUM_ROWS do
+        local r = CreateFrame("Button", nil, navBox)
+        r:SetHeight(NAV_ROW_H)
+        r:SetPoint("TOPLEFT", 5, -6 - (i - 1) * NAV_ROW_H)
+        r:SetPoint("RIGHT", -27, 0)
+        r:RegisterForClicks("LeftButtonUp")
+
+        r.catBg = r:CreateTexture(nil, "BACKGROUND")
+        r.catBg:SetAllPoints()
+        r.catBg:SetColorTexture(1, 0.82, 0, 0.07)
+
+        r.selBg = r:CreateTexture(nil, "BORDER")
+        r.selBg:SetAllPoints()
+        r.selBg:SetColorTexture(0.0, 0.75, 1.0, 0.20)
+
+        local hl = r:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints()
+        hl:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+        hl:SetBlendMode("ADD")
+        hl:SetAlpha(0.45)
+
+        r.right = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        r.right:SetPoint("RIGHT", -4, 0)
+        r.right:SetJustifyH("RIGHT")
+
+        r.left = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        r.left:SetPoint("LEFT", 6, 0)
+        r.left:SetPoint("RIGHT", r.right, "LEFT", -4, 0)
+        r.left:SetJustifyH("LEFT")
+        if r.left.SetWordWrap then r.left:SetWordWrap(false) end
+
+        r:SetScript("OnClick", function(self)
+            local d = self.data
+            if not d then return end
+            if d.kind == "page" then
+                DinoQuestfortschrittDB.ui.page = "summary"
+                ns.RefreshUI()
+            elseif d.kind == "cat" then
+                expandedCats[d.catId] = not expandedCats[d.catId] or nil
+                ns.RefreshUI()
+            elseif d.kind == "zone" then
+                ns.JumpToZone(d.zoneId)
+            end
+        end)
+        navRowsUI[i] = r
+    end
+
+    -- Rechter Inhaltsbereich (Zusammenfassung oder Gebiet)
+    local rightHost = CreateFrame("Frame", nil, frame)
+    rightHost:SetPoint("TOPLEFT", navBox, "TOPRIGHT", 10, 0)
+    rightHost:SetPoint("BOTTOMRIGHT", -16, 42)
+
+    rightPanels.summary = buildSummaryPanel(rightHost)
+    rightPanels.zone    = buildZonePanel(rightHost)
+
+    -- Fußleiste unten mit den 2 Extra-Fenster-Buttons (Quest-Drops & Einstellungen separat!)
+    openSettingsBtn = makeBtn(frame, ns.ICON_GEAR .. " Einstellungen", 132, 22)
+    openSettingsBtn:SetPoint("BOTTOMRIGHT", -16, 14)
+    openSettingsBtn:SetScript("OnClick", function() ns.ToggleSettingsWindow() end)
+
+    openDropsBtn = makeBtn(frame, ns.ICON_DROPS .. " Quest-Drops", 128, 22)
+    openDropsBtn:SetPoint("RIGHT", openSettingsBtn, "LEFT", -6, 0)
+    openDropsBtn:SetScript("OnClick", function() ns.ToggleDropsWindow() end)
+
+    footerText = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    footerText:SetPoint("BOTTOMLEFT", 18, 20)
+    footerText:SetPoint("RIGHT", openDropsBtn, "LEFT", -10, 0)
+    footerText:SetJustifyH("LEFT")
+
+    applyFontSize()
+    frame:Hide()
+end
+
+-- ------------------------------------------------------------------ Öffentliche Fenster-Funktionen
+function ns.IsUIShown()
+    return (frame and frame:IsShown()) or (dropsFrame and dropsFrame:IsShown()) or (settingsFrame and settingsFrame:IsShown())
+end
+
+function ns.JumpToZone(zoneId)
+    if not zoneId or not DinoQuestfortschrittDB then return end
+    DinoQuestfortschrittDB.ui.selectedZone = zoneId
+    DinoQuestfortschrittDB.ui.page = "zone"
+    local zRec = ns.zones[zoneId]
+    if zRec then expandedCats[zRec.catId] = true end
+    resetScroll(questScroll)
+    ns.RefreshUI()
+end
+
+function ns.ToggleDropsWindow()
+    if not DinoQuestfortschrittDB then return end
+    if not dropsFrame then buildDropsWindow() end
+    if dropsFrame:IsShown() then
+        dropsFrame:Hide()
+    else
+        dropsFrame:Show()
+        refreshDropsWindow()
+    end
+end
+
+function ns.ShowDropsWindow()
+    if not DinoQuestfortschrittDB then return end
+    DinoQuestfortschrittDB.settings.showQuestDrops = true
+    if not dropsFrame then buildDropsWindow() end
+    dropsFrame:Show()
+    ns.RefreshUI()
+end
+
+function ns.ToggleSettingsWindow()
+    if not DinoQuestfortschrittDB then return end
+    if not settingsFrame then buildSettingsWindow() end
+    if settingsFrame:IsShown() then
+        settingsFrame:Hide()
+    else
+        settingsFrame:Show()
+        refreshSettingsWindow()
+    end
+end
+
+function ns.ShowSettingsWindow()
+    if not DinoQuestfortschrittDB then return end
+    if not settingsFrame then buildSettingsWindow() end
+    settingsFrame:Show()
+    refreshSettingsWindow()
+end
+
+function ns.ToggleUI(target)
+    if not DinoQuestfortschrittDB then return end
+    if target == "drops" then
+        ns.ShowDropsWindow()
+        return
+    elseif target == "settings" then
+        ns.ShowSettingsWindow()
+        return
+    end
+    if not frame then buildMainWindow() end
+    if target == "zone" or target == "summary" then
+        DinoQuestfortschrittDB.ui.page = target
+    end
+    if frame:IsShown() and not target then
+        frame:Hide()
+    else
+        frame:Show()
+        ns.RefreshUI()
+    end
+end
+
+function ns.ShowUI(target)
+    if not DinoQuestfortschrittDB then return end
+    if target == "drops" then
+        ns.ShowDropsWindow()
+        return
+    elseif target == "settings" then
+        ns.ShowSettingsWindow()
+        return
+    end
+    if not frame then buildMainWindow() end
+    if target == "zone" or target == "summary" then
+        DinoQuestfortschrittDB.ui.page = target
+    end
+    frame:Show()
+    ns.RefreshUI()
+end
