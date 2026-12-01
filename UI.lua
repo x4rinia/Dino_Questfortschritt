@@ -1153,6 +1153,9 @@ local function buildMainWindow()
 
     gesamtBtn = makeBtn(frame, ns.ICON_TROPHY .. " Gesamt", 96, 20)
     gesamtBtn:SetPoint("RIGHT", prevFontBtn, "LEFT", -8, 0)
+    topSubText:SetPoint("RIGHT", gesamtBtn, "LEFT", -8, 0)
+    topSubText:SetJustifyH("LEFT")
+    if topSubText.SetWordWrap then topSubText:SetWordWrap(false) end
     gesamtBtn:SetScript("OnClick", function()
         DinoQuestfortschrittDB.ui.page = "summary"
         ns.RefreshUI()

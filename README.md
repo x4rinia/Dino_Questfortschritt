@@ -4,6 +4,8 @@
 
 **Dino's Questfortschritt** zeigt dir übersichtlich im Stil eines Erfolgsfensters, wie viel Prozent der Quests du in **WoW Forever** bereits erledigt hast und welche Quests dir in den einzelnen Gebieten noch für die **100%** fehlen.
 
+![Dino's Questfortschritt Screenshot](screenshot.jpg)
+
 ---
 
 ## ⚠️ Voraussetzung
