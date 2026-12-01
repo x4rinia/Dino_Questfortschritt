@@ -188,18 +188,28 @@ end
 
 function ns.SetupMapButtons()
     if questLogBtn then return end
-    local host = QuestLogFrame or QuestMapFrame
-    if not host then return end
+    local border = (WorldMapFrame and WorldMapFrame.BorderFrame) or WorldMapFrame or QuestLogFrame
+    if not border then return end
 
-    local b = CreateFrame("Button", "DinoQuestfortschrittQuestLogBtn", host, "UIPanelButtonTemplate")
+    local b = CreateFrame("Button", "DinoQuestfortschrittQuestLogBtn", border, "UIPanelButtonTemplate")
     questLogBtn = b
-    b:SetSize(124, 20)
-    b:SetPoint("TOPRIGHT", host, "TOPRIGHT", -44, -13)
-    b:SetFrameLevel((host:GetFrameLevel() or 1) + 10)
+    b:SetSize(112, 18)
+    b:SetFrameLevel((border:GetFrameLevel() or 1) + 10)
+
+    -- Direkt oben in die Titelleiste links neben den Maximieren-/Schließen-Button setzen (verdeckt weder Suche noch Questzähler!)
+    local maxMin = WorldMapFrame and WorldMapFrame.BorderFrame and WorldMapFrame.BorderFrame.MaximizeMinimizeFrame
+    local closeBtn = (WorldMapFrame and WorldMapFrame.BorderFrame and WorldMapFrame.BorderFrame.CloseButton) or WorldMapFrameCloseButton
+    if maxMin then
+        b:SetPoint("RIGHT", maxMin, "LEFT", -6, 0)
+    elseif closeBtn then
+        b:SetPoint("RIGHT", closeBtn, "LEFT", -28, 0)
+    else
+        b:SetPoint("TOPRIGHT", border, "TOPRIGHT", -52, -3)
+    end
 
     local ico = b:CreateTexture(nil, "ARTWORK")
-    ico:SetSize(14, 14)
-    ico:SetPoint("LEFT", 6, 0)
+    ico:SetSize(13, 13)
+    ico:SetPoint("LEFT", 5, 0)
     ico:SetTexture(ns.DINO_ICON)
     ico:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     b:SetText("   Fortschritt")
