@@ -4,7 +4,7 @@ local _, ns = ...
 
 local W, H = 760, 545
 local DROPS_W, DROPS_H = 620, 470
-local SET_W, SET_H     = 470, 420
+local SET_W, SET_H     = 505, 515
 local BACKDROP = BackdropTemplateMixin and "BackdropTemplate" or nil
 local FONT_SIZES = { [1] = 10, [2] = 12, [3] = 14 }
 
@@ -141,7 +141,10 @@ end
 
 local function questTagSuffix(q)
     local t = {}
+    if q.isSecret then t[#t + 1] = "|cffe080ff[Geheim]|r" end
     if q.starterItemId then t[#t + 1] = "|cffffd100[Drop]|r" end
+    if q.centaurClan then t[#t + 1] = "|cffd4b475[" .. q.centaurClan .. "]|r" end
+    if q.isBloodsail then t[#t + 1] = "|cffff7755[Blutsegel]|r" end
     if q.isPvP then t[#t + 1] = "|cffff5555[PvP]|r" end
     if q.tagId == 1 then t[#t + 1] = "|cffff9933[Elite]|r"
     elseif q.tagId == 81 then t[#t + 1] = "|cff66bbff[Dungeon]|r"
@@ -168,6 +171,18 @@ local function showQuestTooltip(owner, q, faction)
         or (ns.RED .. "Fehlt noch|r")
     GameTooltip:AddDoubleLine("Status:", stTxt, 0.8, 0.8, 0.8)
     GameTooltip:AddDoubleLine("Gebiet:", tostring(q.zoneName or "-"), 0.8, 0.8, 0.8, 1, 1, 1)
+
+    if q.centaurClan then
+        GameTooltip:AddDoubleLine("Zentaurenklan:", "|cffd4b475" .. q.centaurClan .. "klan|r", 0.8, 0.8, 0.8)
+    end
+    if q.isBloodsail then
+        GameTooltip:AddDoubleLine("Piraten-Fraktion:", "|cffff7755Blutsegelbukaniere|r (senkt Beutebucht-Ruf)", 0.8, 0.8, 0.8)
+    end
+    if q.isSecret then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("|cffe080ffGeheim-Hinweis:|r", 1, 0.82, 0)
+        GameTooltip:AddLine("  " .. tostring(q.secretHint or "Versteckte Quest ohne normales Ausrufezeichen auf der Weltkarte."), 0.92, 0.82, 1, true)
+    end
 
     local starter = ns.GetQuestStarterText(q)
     if starter ~= "" then
@@ -716,7 +731,15 @@ local function refreshSettingsWindow()
     end
 
     if charInfoText then
-        local list = {}
+        local clan, detected = "Beide Klans aktiv", true
+        if not db.settings.bothCentaurClans and ns.GetActiveCentaurClan then
+            local cName, isDet = ns.GetActiveCentaurClan(vf)
+            clan = cName .. "klan" .. (isDet and " (per Ruf erkannt)" or " (Standard bis Rufwahl)")
+            detected = isDet
+        end
+        local list = {
+            "|cffd4b475Desolace / Shen'dralas:|r " .. clan,
+        }
         for _, cRec in pairs(db.chars or {}) do
             if cRec.faction == vf then
                 local n = 0
@@ -725,10 +748,7 @@ local function refreshSettingsWindow()
                 list[#list + 1] = string.format("- %s (Stufe %d %s): %d Quests", cRec.name or "?", cRec.level or 1, rcLabel, n)
             end
         end
-        table.sort(list)
-        charInfoText:SetText(#list > 0
-            and table.concat(list, "\n")
-            or "|cff888888Noch kein Charakter dieser Fraktion eingeloggt.|r")
+        charInfoText:SetText(table.concat(list, "\n"))
     end
 end
 
@@ -775,18 +795,57 @@ local function buildSettingsWindow()
     factionChoiceBtns.Alliance, factionChoiceBtns.Horde = bAlli, bHord
 
     local opts = {
-        { key = "hidePvP",              label = "PvP- & Schlachtfeld-Quests ausblenden" },
-        { key = "showQuestDrops",       label = "Quest-Drops-Button & Übersicht aktivieren" },
-        { key = "hideEvents",           label = "Saisonale Feiertags-Quests ausblenden" },
-        { key = "countExclusiveAsDone", label = "Alternativ- & Breadcrumb-Quests für 100% mitzählen" },
-        { key = "onlyCurrentChar",      label = "Nur aktuellen Charakter statt Fraktions-Sammlung zählen" },
-        { key = "minimapShow",          label = "Minimap-Button anzeigen" },
+        {
+            key   = "hidePvP",
+            label = "PvP- & Schlachtfeld-Quests ausblenden",
+            desc  = "Blendet alle PvP-markierten Quests sowie Schlachtfelder aus.",
+        },
+        {
+            key   = "hideBloodsail",
+            label = "Blutsegelbukaniere-Quests ausblenden",
+            desc  = "Klammer Piraten-Quests der Blutsegelbukaniere aus (da diese feindlichen Ruf bei Beutebucht erfordern).",
+        },
+        {
+            key   = "hideSecret",
+            label = "Geheime Quests ([Geheim]) ausblenden",
+            desc  = "Blendet versteckte / geheime Quests ohne Karten-Ausrufezeichen (z. B. Huhn, Schleim, Geister-Quest, versteckte Bücher) aus.",
+        },
+        {
+            key   = "bothCentaurClans",
+            label = "Gelkis & Magram beide zählen (Desolace / Shen'dralas)",
+            desc  = "Ist diese Option AUS (Standard), prüft das Addon automatisch deinen Ruf und zählt nur deinen gewählten Klan (Gelkis ODER Magram), sodass die Gegenseite nicht einfließt. Aktiviert zählt beide Klans.",
+        },
+        {
+            key   = "showQuestDrops",
+            label = "Quest-Drops-Button & Übersicht aktivieren",
+            desc  = "Zeigt unten den Button für das separate Quest-Drops-Fenster an.",
+        },
+        {
+            key   = "hideEvents",
+            label = "Saisonale Feiertags-Quests ausblenden",
+            desc  = "Blendet zeitlich begrenzte Weltevents (Winterhauch, Schlotternächte, Mondfest usw.) aus.",
+        },
+        {
+            key   = "countExclusiveAsDone",
+            label = "Entscheidungs- & Breadcrumb-Pfade für 100% mitzählen",
+            desc  = "Wenn man sich bei einer Questreihe nur für einen Pfad entscheiden kann (inkl. Folgequests), gelten die dadurch gesperrten Alternativen automatisch als erledigt.",
+        },
+        {
+            key   = "onlyCurrentChar",
+            label = "Nur aktuellen Charakter statt Fraktions-Sammlung zählen",
+            desc  = "Wertet nur die Quests dieses einzelnen Charakters statt aller Charaktere derselben Fraktion.",
+        },
+        {
+            key   = "minimapShow",
+            label = "Minimap-Button anzeigen",
+            desc  = "Zeigt oder versteckt den Türkis-Dino an der Minimap.",
+        },
     }
 
-    local y = -62
+    local y = -60
     for _, o in ipairs(opts) do
         local chk = CreateFrame("CheckButton", nil, box, "UICheckButtonTemplate")
-        chk:SetSize(24, 24)
+        chk:SetSize(23, 23)
         chk:SetPoint("TOPLEFT", 10, y)
 
         local lbl = chk:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -807,13 +866,20 @@ local function buildSettingsWindow()
             end
             ns.RefreshUI()
         end)
+        chk:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:AddLine(o.label, 1, 0.82, 0)
+            GameTooltip:AddLine(o.desc, 1, 1, 1, true)
+            GameTooltip:Show()
+        end)
+        chk:SetScript("OnLeave", GameTooltip_Hide)
         settingsChecks[o.key] = chk
-        y = y - 26
+        y = y - 24
     end
 
     local cHdr = box:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     cHdr:SetPoint("TOPLEFT", 12, y - 6)
-    cHdr:SetText("Gespeicherte Charaktere dieser Fraktion:")
+    cHdr:SetText("Status & Charaktere dieser Fraktion:")
 
     charInfoText = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     charInfoText:SetPoint("TOPLEFT", 12, y - 22)

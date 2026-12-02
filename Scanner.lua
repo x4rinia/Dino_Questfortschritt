@@ -110,12 +110,37 @@ local REPEATABLE_TURNIN_BLACKLIST = {
     [5887] = true, [5888] = true, [5889] = true, [5890] = true, [5891] = true,
     -- Verwüstete Lande Buff-Turn-ins & Kum'isha
     [2521] = true, [2581] = true, [2583] = true, [2585] = true, [2601] = true, [2603] = true,
-    -- Sonstige Ruf-/Material-/Kopfgeld-Vorabgaben für Endlos-Turn-ins
+    -- Sonstige Ruf-/Material-/Kopfgeld-Vorabgaben & Legacy-Promos
     [1707] = true, [2880] = true, [3501] = true, [3639] = true, [3641] = true, [3643] = true,
     [4972] = true, [5518] = true, [5525] = true, [6031] = true, [7003] = true, [7223] = true,
     [7224] = true, [7721] = true, [8318] = true, [8323] = true, [8348] = true, [8352] = true,
     [8361] = true, [8367] = true, [8371] = true, [8464] = true, [9124] = true, [9126] = true,
     [9128] = true, [9131] = true, [9136] = true, [9141] = true, [93165] = true,
+    -- Nicht erspielbare Promo-/Legacy-Belohnungen & Frachtkisten-Turn-ins
+    [60860] = true, [60870] = true, [96339] = true, [96383] = true, [93862] = true,
+    [91899] = true, [91900] = true, [91901] = true, [91902] = true, [91903] = true,
+    [91904] = true, [91905] = true, [91906] = true, [91907] = true,
+}
+
+-- Einmalige geheime Emote-Quests, die in der DBC sf=1 tragen, aber echte Geheimquests sind
+local SECRET_REPEATABLE_WHITELIST = {
+    [3861]  = true, -- GACK! / CLUCK! (Westfall-Huhn)
+    [97583] = true, -- WRIGGLE. (Forever-Schleim)
+}
+
+-- Konkrete Hinweise für bekannte geheime / versteckte Quests in Classic & WoW Forever
+local SECRET_QUEST_HINTS = {
+    [3861]  = "Tippe mehrfach /huhn (/chicken) bei einem Huhn (z. B. in Westfall), kaufe Spezial-Hühnerfutter bei Bauer Saldean und nutze /jubeln (/cheer).",
+    [97583] = "Tanze per /tanzen (/dance) vor einem aufgeregten Schleim (Excitable Slime) und füttere ihn mit nahrhaftem Schleimschlamm.",
+    [3801]  = "Questgeber Franclorn Schmiedevater im Zentrum des Schwarzfelsens ist NUR sichtbar, während du TOT (als Geist) bist!",
+    [3802]  = "Folgequest von Franclorn Schmiedevater im Schwarzfels (ebenfalls nur als Geist sichtbar).",
+    [3908]  = "Untersuche das umgekippte Ruderboot unter Wasser im See nahe der Feuerfedern (Krater von Un'Goro, ca. 38, 50) und den kleinen Rucksack am Ufer.",
+    [624]   = "Versteckte Rätselrolle unter Deck auf einem der Blutsegel-Piratenschiffe an der Südküste des Schlingendorntals.",
+    [625]   = "Cortellos Rätsel (Teil 2): Versteckte Kiste unter der Brücke in den Sümpfen des Elends (ca. 22, 48).",
+    [626]   = "Cortellos Rätsel (Teil 3): Versteckte Truhe in der Blutkammhöhle an der Küste der Düstermarschen (ca. 31, 66).",
+    [4492]  = "Der Goblin Ringo liegt versteckt in einer kleinen Höhle an den Feuerfedern im Krater von Un'Goro (ca. 51, 50).",
+    [2846]  = "Versteckte Unterwasser-Questgeberin tief am Meeresgrund im Süden von Azshara.",
+    [2201]  = "Verstecktes Tagebuch tief im Inneren von Uldaman.",
 }
 
 local function isDonationOrRepeatableName(name)
@@ -551,9 +576,69 @@ local function isInvalidQuestName(name)
     return false
 end
 
--- Prüft, ob eine Quest eine Klassenquest oder Handwerks-/Berufsquest ist (auch im Startgebiet!) -> wird komplett ausgeklammert!
+-- Prüft Ruf-Bedingungen & Ruf-Belohnungen auf Zentaurenklan (Gelkis 92 / Magram 93) sowie Blutsegelbukaniere (87)
+local function classifyFactionRivalry(reqMinRep, reqMaxRep, repReward)
+    local centaurClan = nil
+    local isBloodsail = false
+
+    if type(reqMinRep) == "table" then
+        if reqMinRep[1] == 92 then centaurClan = "Gelkis"
+        elseif reqMinRep[1] == 93 then centaurClan = "Magram"
+        elseif reqMinRep[1] == 87 then isBloodsail = true end
+    end
+    if type(reqMaxRep) == "table" and reqMaxRep[1] == 21 and (reqMaxRep[2] or 0) < 0 then
+        isBloodsail = true
+    end
+
+    if type(repReward) == "table" then
+        local gain92, lose92, gain93, lose93 = false, false, false, false
+        for i = 1, #repReward do
+            local pair = repReward[i]
+            if type(pair) == "table" then
+                local fid, val = pair[1], pair[2] or 0
+                if fid == 87 and val > 0 then
+                    isBloodsail = true
+                elseif fid == 92 then
+                    if val > 0 then gain92 = true elseif val < 0 then lose92 = true end
+                elseif fid == 93 then
+                    if val > 0 then gain93 = true elseif val < 0 then lose93 = true end
+                end
+            end
+        end
+        if not centaurClan then
+            if gain92 and not gain93 then
+                centaurClan = "Gelkis"
+            elseif gain93 and not gain92 then
+                centaurClan = "Magram"
+            elseif lose93 and not lose92 then
+                centaurClan = "Gelkis"
+            elseif lose92 and not lose93 then
+                centaurClan = "Magram"
+            end
+        end
+    end
+
+    return centaurClan, isBloodsail
+end
+
+-- Ermittelt, ob eine Quest geheim / versteckt ist, und liefert einen hilfreichen deutschen Hinweis
+local function classifySecretQuest(qid, isHiddenOnMap, zoneId)
+    if SECRET_QUEST_HINTS[qid] then
+        return true, SECRET_QUEST_HINTS[qid]
+    end
+    if isHiddenOnMap then
+        if zoneId == 1519 or zoneId == 1497 then
+            return true, "Verstecktes Bibliotheksbuch in der Spielwelt (ohne ! auf der Karte) - in der Bibliothek abgeben (siehe Zieltext)."
+        elseif zoneId == 361 then
+            return true, "Versteckte verderbte Pflanze ohne ! auf der Karte (erst nach Reinigung in Teufelswald nutzbar)."
+        end
+        return true, "Versteckte / geheime Quest ohne Ausrufezeichen auf der Weltkarte (siehe Queststart & Zielbeschreibung)."
+    end
+    return false, nil
+end
 -- Ausnahme: Quest 792 ("Üble Familiare", reqClasses = 1247 = 8 Klassen) ist eine normale Gebietsquest in Durotar.
 -- Rassen-Startquests (reqClasses == 0, reqRaces > 0) bleiben erhalten und werden auf die gespielte Rasse geprüft!
+-- Prüft, ob eine Quest eine Klassenquest oder Handwerks-/Berufsquest ist (auch im Startgebiet!) -> wird komplett ausgeklammert!
 local function isExcludedClassOrProfessionQuest(qid, reqClasses, zoneOrSort, zoneId, tagId, QueryQuest)
     if CLASS_SORT_IDS[zoneOrSort] or CLASS_SORT_IDS[zoneId] then
         return true
@@ -723,8 +808,9 @@ function ns.StartScanner()
             local hidden = hiddenQuests[qid]
             local isEventQuest = QuestieEvent and QuestieEvent.IsEventQuest and QuestieEvent.IsEventQuest(qid) or false
 
+            local reqClasses = QueryQuest(qid, "requiredClasses") or 0
             -- SoD-Runenquests sowie Stoffspenden/Turn-ins in WoW Forever strikt ausschließen
-            local isSoDRune = (not isSoDActive) and QuestieDB.IsSoDRuneQuest and QuestieDB.IsSoDRuneQuest(qid) or false
+            local isSoDRune = (not isSoDActive) and reqClasses > 0 and QuestieDB.IsSoDRuneQuest and QuestieDB.IsSoDRuneQuest(qid) or false
 
             if not isSoDRune and not REPEATABLE_TURNIN_BLACKLIST[qid] and ((not hidden) or (hidden == HIDE_ON_MAP) or isEventQuest) then
                 local name = QueryQuest(qid, "name")
@@ -734,9 +820,8 @@ function ns.StartScanner()
                     local isMonthly = QuestieDB.IsMonthlyQuest and QuestieDB.IsMonthlyQuest(qid) or false
                     local isRepeat  = (QuestieDB.IsRepeatable and QuestieDB.IsRepeatable(qid)) or isDaily or isWeekly or isMonthly or false
 
-                    -- Wiederholbare Quests komplett ausklammern!
-                    if not isRepeat then
-                        local reqClasses = QueryQuest(qid, "requiredClasses") or 0
+                    -- Wiederholbare Quests komplett ausklammern (Ausnahme: echte einmalige Geheim-Pet-Quests wie CLUCK! & WRIGGLE.)
+                    if (not isRepeat) or SECRET_REPEATABLE_WHITELIST[qid] then
                         local zoneOrSort = QueryQuest(qid, "zoneOrSort") or 0
 
                         if not NON_FOREVER_SORT_IDS[zoneOrSort] and not CLASS_SORT_IDS[zoneOrSort] and not PROFESSION_SORT_IDS[zoneOrSort] then
@@ -749,6 +834,8 @@ function ns.StartScanner()
                             local startedBy  = QueryQuest(qid, "startedBy")
                             local finishedBy = QueryQuest(qid, "finishedBy")
                             local zoneId     = resolveQuestZoneId(qid, zoneOrSort, startedBy, finishedBy)
+                            if qid == 3861 and zoneId < 0 then zoneId = 40 end  -- CLUCK! -> Westfall
+                            if qid == 97583 and zoneId < 0 then zoneId = 85 end -- WRIGGLE. -> Tirisfal
 
                             -- Klassenquests & Handwerks-/Berufsquests (auch im Startgebiet!) vollständig ausklammern!
                             if not isExcludedClassOrProfessionQuest(qid, reqClasses, zoneOrSort, zoneId, tagId, QueryQuest) and not NON_FOREVER_SORT_IDS[zoneId] then
@@ -760,9 +847,18 @@ function ns.StartScanner()
                                 local breadcrumb  = QueryQuest(qid, "breadcrumbForQuestId")
                                 local preSingle   = QueryQuest(qid, "preQuestSingle")
                                 local preGroup    = QueryQuest(qid, "preQuestGroup")
+                                local reqMinRep   = QueryQuest(qid, "requiredMinRep")
+                                local reqMaxRep   = QueryQuest(qid, "requiredMaxRep")
+                                local repReward   = QueryQuest(qid, "reputationReward")
 
                                 local faction = classifyQuestFaction(reqRaces, startedBy, finishedBy)
                                 local zMeta   = resolveZoneMeta(zoneId)
+                                local centaurClan, isBloodsail = classifyFactionRivalry(reqMinRep, reqMaxRep, repReward)
+                                local isHoliday = isEventQuest or HOLIDAY_SORT_IDS[zoneId] or HOLIDAY_SORT_IDS[zoneOrSort] or false
+                                local isSecret, secretHint = false, nil
+                                if not isHoliday then
+                                    isSecret, secretHint = classifySecretQuest(qid, hidden == HIDE_ON_MAP, zoneId)
+                                end
 
                                 local isPvP = (tagId == 41)
                                     or (QuestieDB.IsPvPQuest and QuestieDB.IsPvPQuest(qid))
@@ -770,8 +866,6 @@ function ns.StartScanner()
                                     or BG_ZONE_IDS[zoneId]
                                     or BG_ZONE_IDS[zoneOrSort]
                                     or false
-
-                                local isHoliday = isEventQuest or HOLIDAY_SORT_IDS[zoneId] or HOLIDAY_SORT_IDS[zoneOrSort] or false
 
                                 local starterNpcId   = (type(startedBy) == "table" and type(startedBy[1]) == "table" and startedBy[1][1]) or nil
                                 local starterObjId   = (type(startedBy) == "table" and type(startedBy[2]) == "table" and startedBy[2][1]) or nil
@@ -795,6 +889,10 @@ function ns.StartScanner()
                                     isPvP         = isPvP,
                                     isRepeatable  = false,
                                     isEvent       = isHoliday,
+                                    isSecret      = isSecret,
+                                    secretHint    = secretHint,
+                                    centaurClan   = centaurClan, -- "Gelkis" | "Magram" | nil
+                                    isBloodsail   = isBloodsail,
                                     starterNpcId  = starterNpcId,
                                     starterObjId  = starterObjId,
                                     starterItemId = starterItemIds and starterItemIds[1] or nil,
@@ -867,6 +965,14 @@ function ns.FinalizeScan()
                     end
                     if q.reqClasses == 0 and pq.reqClasses and pq.reqClasses > 0 then
                         q.reqClasses = pq.reqClasses
+                        changed = true
+                    end
+                    if not q.centaurClan and pq.centaurClan then
+                        q.centaurClan = pq.centaurClan
+                        changed = true
+                    end
+                    if not q.isBloodsail and pq.isBloodsail then
+                        q.isBloodsail = true
                         changed = true
                     end
                 end
@@ -989,10 +1095,56 @@ function ns.IsQuestIncludedForFaction(q, faction)
     if not s then return true end
 
     if s.hidePvP and q.isPvP then return false end
+    if s.hideBloodsail and q.isBloodsail then return false end
+    if s.hideSecret and q.isSecret then return false end
     if s.hideRepeatable and q.isRepeatable then return false end
     if s.hideEvents and q.isEvent then return false end
 
+    -- Desolace / Shen'dralas: Gelkisklan (92) vs. Magramklan (93)
+    -- Wenn "Gelkis & Magram beide zählen" NICHT aktiv ist, zählt automatisch nur die Seite, bei der du Ruf hast!
+    if q.centaurClan and not s.bothCentaurClans then
+        local activeClan = ns.GetActiveCentaurClan and ns.GetActiveCentaurClan(faction) or "Gelkis"
+        if q.centaurClan ~= activeClan then
+            return false
+        end
+    end
+
     return true
+end
+
+-- Prüft inkl. Folgeketten, ob eine Quest durch eine bereits abgeschlossene Alternativ-Entscheidung (exclusiveTo) gesperrt ist
+local function isLockedByExclusiveChoice(q, compTable, depth)
+    if not q or (depth or 0) > 4 then return false end
+    if q.breadcrumbFor and compTable[q.breadcrumbFor] then
+        return true
+    end
+    if type(q.exclusiveTo) == "table" then
+        for i = 1, #q.exclusiveTo do
+            if compTable[q.exclusiveTo[i]] then
+                return true
+            end
+        end
+    end
+    -- Wenn alle möglichen Vorquests dieser Folgequest durch eine andere Pfad-Wahl gesperrt sind, ist auch diese Folgequest erledigt/gesperrt
+    if type(q.preGroup) == "table" and #q.preGroup > 0 then
+        for i = 1, #q.preGroup do
+            local pq = ns.quests[math.abs(q.preGroup[i])]
+            if pq and not compTable[pq.id] and isLockedByExclusiveChoice(pq, compTable, (depth or 0) + 1) then
+                return true
+            end
+        end
+    elseif type(q.preSingle) == "table" and #q.preSingle > 0 then
+        local allLocked = true
+        for i = 1, #q.preSingle do
+            local pq = ns.quests[math.abs(q.preSingle[i])]
+            if not pq or compTable[pq.id] or not isLockedByExclusiveChoice(pq, compTable, (depth or 0) + 1) then
+                allLocked = false
+                break
+            end
+        end
+        if allLocked then return true end
+    end
+    return false
 end
 
 function ns.GetQuestStatus(q, faction, compTable)
@@ -1002,17 +1154,8 @@ function ns.GetQuestStatus(q, faction, compTable)
     end
 
     local s = DinoQuestfortschrittDB and DinoQuestfortschrittDB.settings
-    if s and s.countExclusiveAsDone then
-        if q.breadcrumbFor and compTable[q.breadcrumbFor] then
-            return "alt_completed"
-        end
-        if type(q.exclusiveTo) == "table" then
-            for i = 1, #q.exclusiveTo do
-                if compTable[q.exclusiveTo[i]] then
-                    return "alt_completed"
-                end
-            end
-        end
+    if s and s.countExclusiveAsDone and isLockedByExclusiveChoice(q, compTable, 0) then
+        return "alt_completed"
     end
 
     if faction == ns.playerFaction and ns.activeQuestLog[q.id] then

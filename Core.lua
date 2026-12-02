@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.2.2"
+ns.VERSION = "1.3.0"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 
@@ -134,6 +134,7 @@ local DEFAULTS = {
             lastClassMask = 0,
             lastRaceName  = "",
             lastClassName = "",
+            centaurClan   = nil, -- "Gelkis" | "Magram" (automatisch per Ruf/Quests erkannt)
         },
         Horde = {
             completed     = {},
@@ -141,11 +142,15 @@ local DEFAULTS = {
             lastClassMask = 0,
             lastRaceName  = "",
             lastClassName = "",
+            centaurClan   = nil, -- "Gelkis" | "Magram"
         },
     },
     chars = {}, -- [Name-Realm] = { name, realm, faction, race, raceMask, class, classMask, level, lastSync, completed = {} }
     settings = {
         hidePvP              = false, -- PvP- & Schlachtfeld-Quests ausblenden
+        hideBloodsail        = false, -- Blutsegelbukaniere-Quests ausblenden
+        hideSecret           = false, -- Geheime / versteckte Quests ausblenden
+        bothCentaurClans     = false, -- Gelkis & Magram beide zählen (statt automatischer Ruf-Erkennung)
         showQuestDrops       = true,  -- Quest-Drops-Button & Extra-Fenster aktivieren
         hideRepeatable       = true,  -- Endlos wiederholbare Ruf-/Abgabe-Quests & Dailies ausblenden
         hideEvents           = true,  -- Saisonale Feiertags-/Weltevent-Quests ausblenden
@@ -253,6 +258,68 @@ function ns.UpdatePlayerInfo()
             end
         end
     end
+end
+
+-- Liest den Rufwert einer Fraktion (z. B. 92 = Gelkis, 93 = Magram) kompatibel für Classic & moderne Clients
+local function getFactionEarnedValue(factionId)
+    if C_Reputation and type(C_Reputation.GetFactionDataByID) == "function" then
+        local ok, data = pcall(C_Reputation.GetFactionDataByID, factionId)
+        if ok and type(data) == "table" and type(data.currentStanding) == "number" then
+            return data.currentStanding
+        end
+    end
+    if type(GetFactionInfoByID) == "function" then
+        local ok, _, _, _, _, _, earnedValue = pcall(GetFactionInfoByID, factionId)
+        if ok and type(earnedValue) == "number" then
+            return earnedValue
+        end
+    end
+    return nil
+end
+
+-- Erkennt automatisch, bei welchem Zentaurenklan (Gelkis 92 vs. Magram 93) der Spieler Ruf hat
+function ns.UpdateCentaurReputation()
+    if not DinoQuestfortschrittDB then return end
+    local fac = UnitFactionGroup and UnitFactionGroup("player")
+    if fac ~= "Alliance" and fac ~= "Horde" then return end
+    local fStore = DinoQuestfortschrittDB.factions and DinoQuestfortschrittDB.factions[fac]
+    if not fStore then return end
+
+    local gelkisRep = getFactionEarnedValue(92)
+    local magramRep = getFactionEarnedValue(93)
+    if gelkisRep and magramRep then
+        if gelkisRep > magramRep then
+            fStore.centaurClan = "Gelkis"
+        elseif magramRep > gelkisRep then
+            fStore.centaurClan = "Magram"
+        end
+    end
+end
+
+-- Liefert den aktiven Zentaurenklan ("Gelkis" oder "Magram") für die gewählte Fraktion
+function ns.GetActiveCentaurClan(faction, compTable)
+    faction = faction or ns.GetViewFaction()
+    if faction == ns.playerFaction then
+        ns.UpdateCentaurReputation()
+    end
+    local fStore = DinoQuestfortschrittDB and DinoQuestfortschrittDB.factions and DinoQuestfortschrittDB.factions[faction]
+    if fStore and (fStore.centaurClan == "Gelkis" or fStore.centaurClan == "Magram") then
+        return fStore.centaurClan, true
+    end
+    -- Fallback über bereits erledigte Gelkis-/Magram-Quests im Speicher
+    compTable = compTable or ns.GetCompletionTable(faction)
+    if ns.quests then
+        local gDone, mDone = 0, 0
+        for qid in pairs(compTable) do
+            local q = ns.quests[qid]
+            if q and q.centaurClan == "Gelkis" then gDone = gDone + 1
+            elseif q and q.centaurClan == "Magram" then mDone = mDone + 1 end
+        end
+        if gDone > mDone then return "Gelkis", true end
+        if mDone > gDone then return "Magram", true end
+    end
+    -- Noch kein Klan begonnen -> zähle standardmäßig nur 1 Seite (Gelkis), damit die Gegenseite nicht doppelt einfließt!
+    return "Gelkis", false
 end
 
 -- Liefert Rassenmaske, Klassenmaske & Anzeige-Text für die aktuell betrachtete Fraktion
@@ -432,6 +499,7 @@ ev:RegisterEvent("PLAYER_ENTERING_WORLD")
 ev:RegisterEvent("QUEST_TURNED_IN")
 ev:RegisterEvent("QUEST_REMOVED")
 ev:RegisterEvent("QUEST_LOG_UPDATE")
+ev:RegisterEvent("UPDATE_FACTION")
 
 local questieHooked = false
 local syncPending = false
@@ -503,5 +571,13 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         scheduleRefresh(1.1)
     elseif event == "QUEST_REMOVED" or event == "QUEST_LOG_UPDATE" then
         scheduleRefresh(0.8)
+    elseif event == "UPDATE_FACTION" then
+        local oldClan = DinoQuestfortschrittDB and DinoQuestfortschrittDB.factions and DinoQuestfortschrittDB.factions[ns.playerFaction] and DinoQuestfortschrittDB.factions[ns.playerFaction].centaurClan
+        ns.UpdateCentaurReputation()
+        local newClan = DinoQuestfortschrittDB and DinoQuestfortschrittDB.factions and DinoQuestfortschrittDB.factions[ns.playerFaction] and DinoQuestfortschrittDB.factions[ns.playerFaction].centaurClan
+        if oldClan ~= newClan then
+            if ns.InvalidateStats then ns.InvalidateStats() end
+            if ns.RefreshUI then ns.RefreshUI() end
+        end
     end
 end)
