@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.5.2"
+ns.VERSION = "1.6.0"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 
@@ -130,20 +130,22 @@ local DEFAULTS = {
     version = 3,
     factions = {
         Alliance = {
-            completed     = {},
-            lastRaceMask  = 0,
-            lastClassMask = 0,
-            lastRaceName  = "",
-            lastClassName = "",
-            centaurClan   = nil, -- "Gelkis" | "Magram" (automatisch per Ruf/Quests erkannt)
+            completed       = {},
+            manualCompleted = {},
+            lastRaceMask    = 0,
+            lastClassMask   = 0,
+            lastRaceName    = "",
+            lastClassName   = "",
+            centaurClan     = nil, -- "Gelkis" | "Magram" (automatisch per Ruf/Quests erkannt)
         },
         Horde = {
-            completed     = {},
-            lastRaceMask  = 0,
-            lastClassMask = 0,
-            lastRaceName  = "",
-            lastClassName = "",
-            centaurClan   = nil, -- "Gelkis" | "Magram"
+            completed       = {},
+            manualCompleted = {},
+            lastRaceMask    = 0,
+            lastClassMask   = 0,
+            lastRaceName    = "",
+            lastClassName   = "",
+            centaurClan     = nil, -- "Gelkis" | "Magram"
         },
     },
     chars = {}, -- [Name-Realm] = { name, realm, faction, race, raceMask, class, classMask, level, lastSync, completed = {} }
@@ -466,6 +468,43 @@ function ns.GetCompletionTable(faction)
         return {}
     end
     return (db.factions[faction] and db.factions[faction].completed) or {}
+end
+
+function ns.IsManualQuestDone(questId, faction)
+    local db = DinoQuestfortschrittDB
+    if not db or not questId then return false end
+    faction = faction or ns.GetViewFaction()
+    local fStore = db.factions and db.factions[faction]
+    return (fStore and fStore.manualCompleted and fStore.manualCompleted[questId]) and true or false
+end
+
+function ns.ToggleManualQuestDone(questId, faction, questName)
+    local db = DinoQuestfortschrittDB
+    if not db or not questId then return false end
+    faction = faction or ns.GetViewFaction()
+    local comp = ns.GetCompletionTable(faction)
+    if comp[questId] then
+        ns.Print(string.format("'%s' (#%d) ist bereits offiziell erledigt.", tostring(questName or "Quest"), questId))
+        return false
+    end
+    local fStore = db.factions and db.factions[faction]
+    if not fStore then return false end
+    fStore.manualCompleted = fStore.manualCompleted or {}
+
+    local nowDone
+    if fStore.manualCompleted[questId] then
+        fStore.manualCompleted[questId] = nil
+        nowDone = false
+        ns.Print(string.format("Manuelles Häkchen für '%s' (#%d) entfernt.", tostring(questName or "Quest"), questId))
+    else
+        fStore.manualCompleted[questId] = true
+        nowDone = true
+        ns.Print(string.format("'%s' (#%d) manuell als erledigt abgehakt.", tostring(questName or "Quest"), questId))
+    end
+    if ns.InvalidateStats then ns.InvalidateStats() end
+    if ns.RefreshUI then ns.RefreshUI() end
+    if ns.UpdateMinimapTooltip then ns.UpdateMinimapTooltip() end
+    return nowDone
 end
 
 function ns.TryInsertQuestLink(questId, questName, questLevel)

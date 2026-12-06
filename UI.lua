@@ -180,7 +180,7 @@ local function applyFontSize()
 end
 
 local function statusIcon(st)
-    if st == "completed" then
+    if st == "completed" or st == "manual_completed" then
         return ns.CHECK
     elseif st == "alt_completed" then
         return ns.CHECK_SMALL .. "|cff88ddff*|r"
@@ -198,7 +198,6 @@ local function questTagSuffix(q, faction)
     elseif cross == "Horde" then
         t[#t + 1] = "|cffff7575[Horde-Gebiet]|r"
     end
-    if q.isSecret then t[#t + 1] = "|cffe080ff[Geheim]|r" end
     if q.isCraftingWrit then t[#t + 1] = "|cffdeb887[Verfügung]|r" end
     if q.starterItemId then t[#t + 1] = "|cffffd100[Drop]|r" end
     if q.centaurClan then t[#t + 1] = "|cffd4b475[" .. q.centaurClan .. "]|r" end
@@ -224,6 +223,7 @@ local function showQuestTooltip(owner, q, faction)
     )
 
     local stTxt = (st == "completed" and (ns.GREEN .. "Erledigt|r"))
+        or (st == "manual_completed" and (ns.CYAN .. "Manuell abgehakt|r"))
         or (st == "alt_completed" and (ns.CYAN .. "Als erledigt gewertet (Alternativquest)|r"))
         or (st == "active" and (ns.GOLD .. "Im Questlog|r"))
         or (ns.RED .. "Fehlt noch|r")
@@ -245,11 +245,6 @@ local function showQuestTooltip(owner, q, faction)
     end
     if q.isBloodsail then
         GameTooltip:AddDoubleLine("Piraten-Fraktion:", "|cffff7755Blutsegelbukaniere|r (senkt Beutebucht-Ruf)", 0.8, 0.8, 0.8)
-    end
-    if q.isSecret then
-        GameTooltip:AddLine(" ")
-        GameTooltip:AddLine("|cffe080ffGeheim-Hinweis:|r", 1, 0.82, 0)
-        GameTooltip:AddLine("  " .. tostring(q.secretHint or "Versteckte Quest ohne normales Ausrufezeichen auf der Weltkarte."), 0.92, 0.82, 1, true)
     end
 
     local starter = ns.GetQuestStarterText(q)
@@ -283,7 +278,14 @@ local function showQuestTooltip(owner, q, faction)
     end
 
     GameTooltip:AddLine(" ")
-    GameTooltip:AddLine("Rechtsklick: Queststart auf der Karte zeigen · Shift-Klick: Chat-Link", 0.65, 0.85, 1)
+    GameTooltip:AddLine("Linksklick: Queststart auf der Karte zeigen", 0.40, 0.95, 1)
+    if st ~= "completed" then
+        GameTooltip:AddLine(
+            st == "manual_completed" and "Rechtsklick: Manuelles Häkchen entfernen" or "Rechtsklick: Quest manuell abhaken",
+            0.65, 1, 0.65
+        )
+    end
+    GameTooltip:AddLine("Shift-Klick: Quest in den Chat verlinken", 0.65, 0.85, 1)
     GameTooltip:Show()
 end
 
@@ -791,6 +793,7 @@ local function ensureWorldMapPin()
             local sq = spotQuests[i]
             local st = ns.GetQuestStatus(sq, vf, comp)
             local stLabel = (st == "completed" and (ns.GREEN .. "Erledigt|r"))
+                or (st == "manual_completed" and (ns.CYAN .. "Manuell|r"))
                 or (st == "alt_completed" and (ns.CYAN .. "Alternativ|r"))
                 or (st == "active" and "|cffffe066Im Log|r")
                 or (ns.RED .. "Offen|r")
@@ -879,6 +882,20 @@ local function ensureWorldMapPin()
         pin.glow:SetAlpha(0.55 + pulse * 0.42)
     end)
 
+    -- Beim Schließen / Wegklicken der Weltkarte verschwindet das lila S automatisch wieder
+    if WorldMapFrame and WorldMapFrame.HookScript then
+        WorldMapFrame:HookScript("OnHide", function()
+            if pin.active then
+                pin.active = false
+                activePinnedQuestId = nil
+                pin:Hide()
+                if dungeonsFrame and dungeonsFrame:IsShown() then
+                    ns.RefreshUI()
+                end
+            end
+        end)
+    end
+
     pin:Hide()
     mapPin = pin
     return pin
@@ -963,6 +980,7 @@ local function showDungeonQuestTooltip(owner, d, faction)
     GameTooltip:AddDoubleLine("Dungeon:", "|cff66bbff" .. tostring(d.dungeonName or q.zoneName or "-") .. "|r", 0.8, 0.8, 0.8)
 
     local stTxt = (d.status == "completed" and (ns.GREEN .. "Erledigt (lt. Questie)|r"))
+        or (d.status == "manual_completed" and (ns.CYAN .. "Manuell abgehakt|r"))
         or (d.status == "alt_completed" and (ns.CYAN .. "Als erledigt gewertet (Alternativpfad)|r"))
         or (d.status == "active" and (ns.GOLD .. "Aktuell in deinem Questlog!|r"))
         or (ns.RED .. "Noch offen|r")
@@ -1010,6 +1028,12 @@ local function showDungeonQuestTooltip(owner, d, faction)
     if d.missingPre then
         GameTooltip:AddLine("Strg + Klick: Erste offene Vorquest auf der Karte markieren", 1, 0.75, 0.35)
     end
+    if d.status ~= "completed" then
+        GameTooltip:AddLine(
+            d.status == "manual_completed" and "Rechtsklick: Manuelles Häkchen entfernen" or "Rechtsklick: Quest manuell abhaken",
+            0.65, 1, 0.65
+        )
+    end
     GameTooltip:AddLine("Shift + Klick: Quest in den Chat verlinken", 0.65, 0.85, 1)
     GameTooltip:Show()
 end
@@ -1053,7 +1077,6 @@ local function updateDungeonRows()
                 if d.status == "active" then tags[#tags + 1] = "|cffffe066[Im Log]|r" end
                 if d.missingPre and not isDone then tags[#tags + 1] = "|cffff9933[Vorquest]|r" end
                 if q.starterItemId then tags[#tags + 1] = "|cffffd100[Drop]|r" end
-                if q.isSecret then tags[#tags + 1] = "|cffe080ff[Geheim]|r" end
                 local suffix = (#tags > 0) and (" " .. table.concat(tags, " ")) or ""
 
                 r.left:SetText(string.format("%s |cff999999[%d]|r %s%s|r%s",
@@ -1314,8 +1337,7 @@ local function buildDungeonsWindow()
                 if IsModifiedClick("CHATLINK") then
                     ns.TryInsertQuestLink(d.quest.id, d.quest.name, d.quest.level)
                 elseif btn == "RightButton" then
-                    ns.ShowUI()
-                    ns.JumpToZone(d.quest.zoneId, true)
+                    ns.ToggleManualQuestDone(d.quest.id, ns.GetViewFaction(), d.quest.name)
                 else
                     ns.ShowQuestStartOnMap(d.quest, ns.GetViewFaction(), IsControlKeyDown())
                 end
@@ -1921,10 +1943,13 @@ local function buildZonePanel(parent)
 
         r:SetScript("OnClick", function(self, btn)
             if not self.data or not self.data.quest then return end
+            local q = self.data.quest
             if IsModifiedClick("CHATLINK") then
-                ns.TryInsertQuestLink(self.data.quest.id, self.data.quest.name, self.data.quest.level)
+                ns.TryInsertQuestLink(q.id, q.name, q.level)
             elseif btn == "RightButton" then
-                ns.ShowQuestStartOnMap(self.data.quest, ns.GetViewFaction(), IsControlKeyDown())
+                ns.ToggleManualQuestDone(q.id, ns.GetViewFaction(), q.name)
+            else
+                ns.ShowQuestStartOnMap(q, ns.GetViewFaction(), IsControlKeyDown())
             end
         end)
         r:SetScript("OnEnter", function(self)

@@ -122,25 +122,10 @@ local REPEATABLE_TURNIN_BLACKLIST = {
     [91904] = true, [91905] = true, [91906] = true, [91907] = true,
 }
 
--- Einmalige geheime Emote-Quests, die in der DBC sf=1 tragen, aber echte Geheimquests sind
-local SECRET_REPEATABLE_WHITELIST = {
+-- Einmalige Spezial-Quests, die in der DBC sf=1 tragen, aber normale einmalige Quests sind
+local ONE_TIME_REPEATABLE_WHITELIST = {
     [3861]  = true, -- GACK! / CLUCK! (Westfall-Huhn)
     [97583] = true, -- WRIGGLE. (Forever-Schleim)
-}
-
--- Konkrete Hinweise für bekannte geheime / versteckte Quests in Classic & WoW Forever
-local SECRET_QUEST_HINTS = {
-    [3861]  = "Tippe mehrfach /huhn (/chicken) bei einem Huhn (z. B. in Westfall), kaufe Spezial-Hühnerfutter bei Bauer Saldean und nutze /jubeln (/cheer).",
-    [97583] = "Tanze per /tanzen (/dance) vor einem aufgeregten Schleim (Excitable Slime) und füttere ihn mit nahrhaftem Schleimschlamm.",
-    [3801]  = "Questgeber Franclorn Schmiedevater im Zentrum des Schwarzfelsens ist NUR sichtbar, während du TOT (als Geist) bist!",
-    [3802]  = "Folgequest von Franclorn Schmiedevater im Schwarzfels (ebenfalls nur als Geist sichtbar).",
-    [3908]  = "Untersuche das umgekippte Ruderboot unter Wasser im See nahe der Feuerfedern (Krater von Un'Goro, ca. 38, 50) und den kleinen Rucksack am Ufer.",
-    [624]   = "Versteckte Rätselrolle unter Deck auf einem der Blutsegel-Piratenschiffe an der Südküste des Schlingendorntals.",
-    [625]   = "Cortellos Rätsel (Teil 2): Versteckte Kiste unter der Brücke in den Sümpfen des Elends (ca. 22, 48).",
-    [626]   = "Cortellos Rätsel (Teil 3): Versteckte Truhe in der Blutkammhöhle an der Küste der Düstermarschen (ca. 31, 66).",
-    [4492]  = "Der Goblin Ringo liegt versteckt in einer kleinen Höhle an den Feuerfedern im Krater von Un'Goro (ca. 51, 50).",
-    [2846]  = "Versteckte Unterwasser-Questgeberin tief am Meeresgrund im Süden von Azshara.",
-    [2201]  = "Verstecktes Tagebuch tief im Inneren von Uldaman.",
 }
 
 local function isDonationOrRepeatableName(name)
@@ -744,21 +729,6 @@ local function classifyFactionRivalry(reqMinRep, reqMaxRep, repReward)
     return centaurClan, isBloodsail
 end
 
--- Ermittelt, ob eine Quest geheim / versteckt ist, und liefert einen hilfreichen deutschen Hinweis
-local function classifySecretQuest(qid, isHiddenOnMap, zoneId)
-    if SECRET_QUEST_HINTS[qid] then
-        return true, SECRET_QUEST_HINTS[qid]
-    end
-    if isHiddenOnMap then
-        if zoneId == 1519 or zoneId == 1497 then
-            return true, "Verstecktes Bibliotheksbuch in der Spielwelt (ohne ! auf der Karte) - in der Bibliothek abgeben (siehe Zieltext)."
-        elseif zoneId == 361 then
-            return true, "Versteckte verderbte Pflanze ohne ! auf der Karte (erst nach Reinigung in Teufelswald nutzbar)."
-        end
-        return true, "Versteckte / geheime Quest ohne Ausrufezeichen auf der Weltkarte (siehe Queststart & Zielbeschreibung)."
-    end
-    return false, nil
-end
 -- Ausnahme: Quest 792 ("Üble Familiare", reqClasses = 1247 = 8 Klassen) ist eine normale Gebietsquest in Durotar.
 -- Rassen-Startquests (reqClasses == 0, reqRaces > 0) bleiben erhalten und werden auf die gespielte Rasse geprüft!
 -- Prüft, ob eine Quest eine Klassenquest oder Handwerks-/Berufsquest ist (auch im Startgebiet!) -> wird komplett ausgeklammert!
@@ -947,8 +917,8 @@ function ns.StartScanner()
                     local zoneOrSort = QueryQuest(qid, "zoneOrSort") or 0
                     local isWrit     = isCraftingWritQuest(qid, zoneOrSort, name)
 
-                    -- Wiederholbare Quests komplett ausklammern (Ausnahme: einmalige Geheim-Pet-Quests & umschaltbare Handwerksverfügungen)
-                    if (not isRepeat) or SECRET_REPEATABLE_WHITELIST[qid] or isWrit then
+                    -- Wiederholbare Quests komplett ausklammern (Ausnahme: einmalige Spezial-Quests & umschaltbare Handwerksverfügungen)
+                    if (not isRepeat) or ONE_TIME_REPEATABLE_WHITELIST[qid] or isWrit then
                         if not NON_FOREVER_SORT_IDS[zoneOrSort] and not CLASS_SORT_IDS[zoneOrSort] and (isWrit or not PROFESSION_SORT_IDS[zoneOrSort]) then
                             local tagId, tagName
                             if QuestieDB.GetQuestTagInfo then
@@ -982,10 +952,6 @@ function ns.StartScanner()
                                 local zMeta   = resolveZoneMeta(zoneId)
                                 local centaurClan, isBloodsail = classifyFactionRivalry(reqMinRep, reqMaxRep, repReward)
                                 local isHoliday = isEventQuest or HOLIDAY_SORT_IDS[zoneId] or HOLIDAY_SORT_IDS[zoneOrSort] or false
-                                local isSecret, secretHint = false, nil
-                                if not isHoliday and not isWrit then
-                                    isSecret, secretHint = classifySecretQuest(qid, hidden == HIDE_ON_MAP, zoneId)
-                                end
 
                                 local isPvP = (tagId == 41)
                                     or (QuestieDB.IsPvPQuest and QuestieDB.IsPvPQuest(qid))
@@ -1033,8 +999,6 @@ function ns.StartScanner()
                                     isCraftingWrit = isWrit,
                                     isRepeatable   = false,
                                     isEvent        = isHoliday,
-                                    isSecret       = isSecret,
-                                    secretHint     = secretHint,
                                     centaurClan    = centaurClan, -- "Gelkis" | "Magram" | nil
                                     isBloodsail    = isBloodsail,
                                     startedBy      = startedBy,
@@ -1405,6 +1369,9 @@ function ns.GetQuestStatus(q, faction, compTable)
     if compTable[q.id] then
         return "completed"
     end
+    if ns.IsManualQuestDone and ns.IsManualQuestDone(q.id, faction) then
+        return "manual_completed"
+    end
 
     local s = DinoQuestfortschrittDB and DinoQuestfortschrittDB.settings
     if s and s.countExclusiveAsDone and isLockedByExclusiveChoice(q, compTable, 0) then
@@ -1418,7 +1385,7 @@ function ns.GetQuestStatus(q, faction, compTable)
 end
 
 function ns.IsStatusDone(status)
-    return status == "completed" or status == "alt_completed"
+    return status == "completed" or status == "manual_completed" or status == "alt_completed"
 end
 
 function ns.GetFactionSummary(faction)
