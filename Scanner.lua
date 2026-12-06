@@ -76,7 +76,6 @@ local PROFESSION_SORT_IDS = {
     [-501]  = true, -- Bergbau
     [-502]  = true, -- Verzauberkunst
     [-666]  = true, -- Camping (Forever)
-    [16941] = true, -- Handwerk / Crafting Writs (Forever)
 }
 
 -- Nicht-Forever-Saison-Kategorien & reine Material-/Ruf-Abgabekategorien: Werden ausgeklammert!
@@ -164,6 +163,70 @@ local BG_ZONE_IDS = {
     [16606] = true, -- Dunkelspeerinseln (WoW Forever)
 }
 
+-- Schlachtzug-Instanzen (Raids) in Classic & WoW Forever
+local RAID_ZONE_IDS = {
+    [-41]  = false,
+    [1977] = true, -- Zul'Gurub
+    [2159] = true, -- Onyxias Hort
+    [2677] = true, -- Pechschwingenhort
+    [2717] = true, -- Geschmolzener Kern
+    [3428] = true, -- Tempel von Ahn'Qiraj (AQ40)
+    [3429] = true, -- Ruinen von Ahn'Qiraj (AQ20)
+    [3456] = true, -- Naxxramas
+}
+
+-- Fraktions-Kerngebiete (Allianz- vs. Horde-Territorium) für farbliche Gegenfraktions-Markierung
+local ZONE_TERRITORY = {
+    -- Allianz-Gebiete
+    [1]    = "Alliance", -- Dun Morogh
+    [10]   = "Alliance", -- Dämmerwald (Duskwood)
+    [11]   = "Alliance", -- Sumpfland (Wetlands)
+    [12]   = "Alliance", -- Wald von Elwynn
+    [38]   = "Alliance", -- Loch Modan
+    [40]   = "Alliance", -- Westfall
+    [44]   = "Alliance", -- Rotkammgebirge (Redridge Mountains)
+    [141]  = "Alliance", -- Teldrassil
+    [148]  = "Alliance", -- Dunkelküste (Darkshore)
+    [1519] = "Alliance", -- Sturmwind (Stormwind City)
+    [1537] = "Alliance", -- Eisenschmiede (Ironforge)
+    [1657] = "Alliance", -- Darnassus
+    -- Horde-Gebiete
+    [14]   = "Horde",    -- Durotar
+    [17]   = "Horde",    -- Brachland (The Barrens)
+    [85]   = "Horde",    -- Tirisfal
+    [130]  = "Horde",    -- Silberwald (Silverpine Forest)
+    [215]  = "Horde",    -- Mulgore
+    [1497] = "Horde",    -- Unterstadt (Undercity)
+    [1637] = "Horde",    -- Orgrimmar
+    [1638] = "Horde",    -- Donnerfels (Thunder Bluff)
+}
+
+-- Erkennt Handwerksverfügungen (Craftsman's Writs in WoW Forever & Kapelle des Hoffnungsvollen Lichts)
+local function isCraftingWritQuest(qid, zoneOrSort, name)
+    if zoneOrSort == 16941 or qid == 9142 or (qid >= 9178 and qid <= 9206) then
+        return true
+    end
+    if type(name) == "string" then
+        local n = ns.norm(name)
+        if n:find("^handwerksverfugung") or n:find("^craftsman's writ") then
+            return true
+        end
+    end
+    return false
+end
+
+-- Liefert "Alliance" (Horde-Spieler in Allianz-Gebiet -> bläulich) bzw. "Horde" (Allianz-Spieler in Horde-Gebiet -> rötlich)
+function ns.GetCrossTerritoryKind(zoneTerritory, faction)
+    if not zoneTerritory then return nil end
+    faction = faction or ns.GetViewFaction()
+    if faction == "Horde" and zoneTerritory == "Alliance" then
+        return "Alliance"
+    elseif faction == "Alliance" and zoneTerritory == "Horde" then
+        return "Horde"
+    end
+    return nil
+end
+
 -- Saisonale Feiertage
 local HOLIDAY_SORT_IDS = {
     [-21]  = true, -- Schlotternächte
@@ -213,6 +276,7 @@ local FOREVER_ZONE_OVERRIDES = {
     [16606] = { catId = 10, de = "Dunkelspeerinseln",            en = "Darkspear Islands" },
     -- Spezial-Kategorie in Forever
     [-660]  = { catId = 13, de = "Der Hohe Orden",               en = "The High Order" },
+    [16941] = { catId = 13, de = "Handwerksverfügungen",         en = "Craftsman's Writs" },
 }
 
 local SPECIAL_ZONE_FALLBACK_DE = {
@@ -247,6 +311,7 @@ local SPECIAL_ZONE_FALLBACK_DE = {
     [-660]  = "Der Hohe Orden",
     [-666]  = "Camping (Forever)",
     [-1000] = "Allgemein & Spezial",
+    [16941] = "Handwerksverfügungen",
 }
 
 local function tr(text)
@@ -820,11 +885,12 @@ function ns.StartScanner()
                     local isMonthly = QuestieDB.IsMonthlyQuest and QuestieDB.IsMonthlyQuest(qid) or false
                     local isRepeat  = (QuestieDB.IsRepeatable and QuestieDB.IsRepeatable(qid)) or isDaily or isWeekly or isMonthly or false
 
-                    -- Wiederholbare Quests komplett ausklammern (Ausnahme: echte einmalige Geheim-Pet-Quests wie CLUCK! & WRIGGLE.)
-                    if (not isRepeat) or SECRET_REPEATABLE_WHITELIST[qid] then
-                        local zoneOrSort = QueryQuest(qid, "zoneOrSort") or 0
+                    local zoneOrSort = QueryQuest(qid, "zoneOrSort") or 0
+                    local isWrit     = isCraftingWritQuest(qid, zoneOrSort, name)
 
-                        if not NON_FOREVER_SORT_IDS[zoneOrSort] and not CLASS_SORT_IDS[zoneOrSort] and not PROFESSION_SORT_IDS[zoneOrSort] then
+                    -- Wiederholbare Quests komplett ausklammern (Ausnahme: einmalige Geheim-Pet-Quests & umschaltbare Handwerksverfügungen)
+                    if (not isRepeat) or SECRET_REPEATABLE_WHITELIST[qid] or isWrit then
+                        if not NON_FOREVER_SORT_IDS[zoneOrSort] and not CLASS_SORT_IDS[zoneOrSort] and (isWrit or not PROFESSION_SORT_IDS[zoneOrSort]) then
                             local tagId, tagName
                             if QuestieDB.GetQuestTagInfo then
                                 local ok, tid, tname = pcall(QuestieDB.GetQuestTagInfo, qid)
@@ -837,11 +903,12 @@ function ns.StartScanner()
                             if qid == 3861 and zoneId < 0 then zoneId = 40 end  -- CLUCK! -> Westfall
                             if qid == 97583 and zoneId < 0 then zoneId = 85 end -- WRIGGLE. -> Tirisfal
 
-                            -- Klassenquests & Handwerks-/Berufsquests (auch im Startgebiet!) vollständig ausklammern!
-                            if not isExcludedClassOrProfessionQuest(qid, reqClasses, zoneOrSort, zoneId, tagId, QueryQuest) and not NON_FOREVER_SORT_IDS[zoneId] then
+                            -- Klassenquests & Handwerks-/Berufsquests (auch im Startgebiet!) vollständig ausklammern (außer umschaltbare Handwerksverfügungen)
+                            if (isWrit or not isExcludedClassOrProfessionQuest(qid, reqClasses, zoneOrSort, zoneId, tagId, QueryQuest)) and not NON_FOREVER_SORT_IDS[zoneId] then
                                 local reqLevel    = QueryQuest(qid, "requiredLevel") or 0
                                 local qLevel      = QueryQuest(qid, "questLevel") or reqLevel or 0
                                 local reqRaces    = QueryQuest(qid, "requiredRaces") or 0
+                                local questFlags  = QueryQuest(qid, "questFlags") or 0
                                 local objectives  = QueryQuest(qid, "objectives")
                                 local exclusiveTo = QueryQuest(qid, "exclusiveTo")
                                 local breadcrumb  = QueryQuest(qid, "breadcrumbForQuestId")
@@ -856,7 +923,7 @@ function ns.StartScanner()
                                 local centaurClan, isBloodsail = classifyFactionRivalry(reqMinRep, reqMaxRep, repReward)
                                 local isHoliday = isEventQuest or HOLIDAY_SORT_IDS[zoneId] or HOLIDAY_SORT_IDS[zoneOrSort] or false
                                 local isSecret, secretHint = false, nil
-                                if not isHoliday then
+                                if not isHoliday and not isWrit then
                                     isSecret, secretHint = classifySecretQuest(qid, hidden == HIDE_ON_MAP, zoneId)
                                 end
 
@@ -867,39 +934,49 @@ function ns.StartScanner()
                                     or BG_ZONE_IDS[zoneOrSort]
                                     or false
 
+                                local isRaid = (tagId == 62 or tagId == 88 or tagId == 89)
+                                    or (QuestieDB.IsRaidQuest and QuestieDB.IsRaidQuest(qid))
+                                    or ns.HasBit(questFlags, 64)
+                                    or RAID_ZONE_IDS[zoneId]
+                                    or RAID_ZONE_IDS[zoneOrSort]
+                                    or false
+
                                 local starterNpcId   = (type(startedBy) == "table" and type(startedBy[1]) == "table" and startedBy[1][1]) or nil
                                 local starterObjId   = (type(startedBy) == "table" and type(startedBy[2]) == "table" and startedBy[2][1]) or nil
                                 local starterItemIds = (type(startedBy) == "table" and type(startedBy[3]) == "table" and #startedBy[3] > 0) and startedBy[3] or nil
 
                                 local qRec = {
-                                    id            = qid,
-                                    name          = name,
-                                    normName      = ns.norm(name),
-                                    level         = qLevel > 0 and qLevel or reqLevel,
-                                    reqLevel      = reqLevel,
-                                    reqRaces      = reqRaces,
-                                    reqClasses    = reqClasses,
-                                    faction       = faction, -- "Alliance" | "Horde" | "Both"
-                                    zoneId        = zoneId,
-                                    zoneName      = zMeta.name,
-                                    catId         = zMeta.catId,
-                                    catName       = zMeta.catName,
-                                    tagId         = tagId,
-                                    tagName       = tagName,
-                                    isPvP         = isPvP,
-                                    isRepeatable  = false,
-                                    isEvent       = isHoliday,
-                                    isSecret      = isSecret,
-                                    secretHint    = secretHint,
-                                    centaurClan   = centaurClan, -- "Gelkis" | "Magram" | nil
-                                    isBloodsail   = isBloodsail,
-                                    starterNpcId  = starterNpcId,
-                                    starterObjId  = starterObjId,
-                                    starterItemId = starterItemIds and starterItemIds[1] or nil,
-                                    exclusiveTo   = exclusiveTo,
-                                    breadcrumbFor = (breadcrumb and breadcrumb > 0) and breadcrumb or nil,
-                                    preSingle     = preSingle,
-                                    preGroup      = preGroup,
+                                    id             = qid,
+                                    name           = name,
+                                    normName       = ns.norm(name),
+                                    level          = qLevel > 0 and qLevel or reqLevel,
+                                    reqLevel       = reqLevel,
+                                    reqRaces       = reqRaces,
+                                    reqClasses     = reqClasses,
+                                    faction        = faction, -- "Alliance" | "Horde" | "Both"
+                                    zoneId         = zoneId,
+                                    zoneName       = zMeta.name,
+                                    zoneTerritory  = ZONE_TERRITORY[zoneId],
+                                    catId          = zMeta.catId,
+                                    catName        = zMeta.catName,
+                                    tagId          = tagId,
+                                    tagName        = tagName,
+                                    isPvP          = isPvP,
+                                    isRaid         = isRaid,
+                                    isCraftingWrit = isWrit,
+                                    isRepeatable   = false,
+                                    isEvent        = isHoliday,
+                                    isSecret       = isSecret,
+                                    secretHint     = secretHint,
+                                    centaurClan    = centaurClan, -- "Gelkis" | "Magram" | nil
+                                    isBloodsail    = isBloodsail,
+                                    starterNpcId   = starterNpcId,
+                                    starterObjId   = starterObjId,
+                                    starterItemId  = starterItemIds and starterItemIds[1] or nil,
+                                    exclusiveTo    = exclusiveTo,
+                                    breadcrumbFor  = (breadcrumb and breadcrumb > 0) and breadcrumb or nil,
+                                    preSingle      = preSingle,
+                                    preGroup       = preGroup,
                                 }
 
                                 ns.quests[qid] = qRec
@@ -1014,12 +1091,13 @@ function ns.FinalizeScan()
         local zRec = ns.zones[q.zoneId]
         if not zRec then
             zRec = {
-                id       = q.zoneId,
-                name     = q.zoneName,
-                normName = ns.norm(q.zoneName),
-                catId    = q.catId,
-                catName  = q.catName,
-                quests   = {},
+                id        = q.zoneId,
+                name      = q.zoneName,
+                normName  = ns.norm(q.zoneName),
+                territory = ZONE_TERRITORY[q.zoneId],
+                catId     = q.catId,
+                catName   = q.catName,
+                quests    = {},
             }
             ns.zones[q.zoneId] = zRec
 
@@ -1095,8 +1173,9 @@ function ns.IsQuestIncludedForFaction(q, faction)
     if not s then return true end
 
     if s.hidePvP and q.isPvP then return false end
+    if s.hideRaids and q.isRaid then return false end
+    if s.hideCraftingWrits and q.isCraftingWrit then return false end
     if s.hideBloodsail and q.isBloodsail then return false end
-    if s.hideSecret and q.isSecret then return false end
     if s.hideRepeatable and q.isRepeatable then return false end
     if s.hideEvents and q.isEvent then return false end
 

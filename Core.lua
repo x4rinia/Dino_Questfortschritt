@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.3.0"
+ns.VERSION = "1.4.0"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 
@@ -148,8 +148,9 @@ local DEFAULTS = {
     chars = {}, -- [Name-Realm] = { name, realm, faction, race, raceMask, class, classMask, level, lastSync, completed = {} }
     settings = {
         hidePvP              = false, -- PvP- & Schlachtfeld-Quests ausblenden
+        hideRaids            = true,  -- Raid- / Schlachtzug-Quests standardmäßig ausblenden
+        hideCraftingWrits    = false, -- Handwerksverfügungen (Craftsman's Writs) ausblenden
         hideBloodsail        = false, -- Blutsegelbukaniere-Quests ausblenden
-        hideSecret           = false, -- Geheime / versteckte Quests ausblenden
         bothCentaurClans     = false, -- Gelkis & Magram beide zählen (statt automatischer Ruf-Erkennung)
         showQuestDrops       = true,  -- Quest-Drops-Button & Extra-Fenster aktivieren
         hideRepeatable       = true,  -- Endlos wiederholbare Ruf-/Abgabe-Quests & Dailies ausblenden
@@ -500,6 +501,8 @@ ev:RegisterEvent("QUEST_TURNED_IN")
 ev:RegisterEvent("QUEST_REMOVED")
 ev:RegisterEvent("QUEST_LOG_UPDATE")
 ev:RegisterEvent("UPDATE_FACTION")
+ev:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+ev:RegisterEvent("ZONE_CHANGED")
 
 local questieHooked = false
 local syncPending = false
@@ -540,6 +543,9 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         if arg1 == ADDON then
             DinoQuestfortschrittDB = DinoQuestfortschrittDB or {}
             applyDefaults(DinoQuestfortschrittDB, DEFAULTS)
+            if DinoQuestfortschrittDB.settings then
+                DinoQuestfortschrittDB.settings.hideSecret = nil
+            end
             ns.UpdatePlayerInfo()
             if ns.SetupMinimapButton then ns.SetupMinimapButton() end
             if ns.SetupMapButtons then ns.SetupMapButtons() end
@@ -578,6 +584,10 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         if oldClan ~= newClan then
             if ns.InvalidateStats then ns.InvalidateStats() end
             if ns.RefreshUI then ns.RefreshUI() end
+        end
+    elseif event == "ZONE_CHANGED_NEW_AREA" or event == "ZONE_CHANGED" then
+        if ns.IsUIShown and ns.IsUIShown() and ns.RefreshUI then
+            ns.RefreshUI()
         end
     end
 end)

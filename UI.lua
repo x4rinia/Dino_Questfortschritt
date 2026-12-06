@@ -4,7 +4,7 @@ local _, ns = ...
 
 local W, H = 760, 545
 local DROPS_W, DROPS_H = 620, 470
-local SET_W, SET_H     = 505, 515
+local SET_W, SET_H     = 505, 542
 local BACKDROP = BackdropTemplateMixin and "BackdropTemplate" or nil
 local FONT_SIZES = { [1] = 10, [2] = 12, [3] = 14 }
 
@@ -70,6 +70,41 @@ local function makeBtn(parent, text, w, h)
     b:SetSize(w or 86, h or 21)
     b:SetText(text or "")
     return b
+end
+
+local function createThinBorder(btn, rCol, gCol, bCol, aCol)
+    local t = btn:CreateTexture(nil, "OVERLAY")
+    t:SetPoint("TOPLEFT", 0, 0)
+    t:SetPoint("TOPRIGHT", 0, 0)
+    t:SetHeight(1)
+    t:SetColorTexture(rCol, gCol, bCol, aCol)
+
+    local b = btn:CreateTexture(nil, "OVERLAY")
+    b:SetPoint("BOTTOMLEFT", 0, 0)
+    b:SetPoint("BOTTOMRIGHT", 0, 0)
+    b:SetHeight(1)
+    b:SetColorTexture(rCol, gCol, bCol, aCol)
+
+    local l = btn:CreateTexture(nil, "OVERLAY")
+    l:SetPoint("TOPLEFT", 0, 0)
+    l:SetPoint("BOTTOMLEFT", 0, 0)
+    l:SetWidth(1)
+    l:SetColorTexture(rCol, gCol, bCol, aCol)
+
+    local ri = btn:CreateTexture(nil, "OVERLAY")
+    ri:SetPoint("TOPRIGHT", 0, 0)
+    ri:SetPoint("BOTTOMRIGHT", 0, 0)
+    ri:SetWidth(1)
+    ri:SetColorTexture(rCol, gCol, bCol, aCol)
+
+    return { t, b, l, ri }
+end
+
+local function setThinBorderShown(edges, shown)
+    if not edges then return end
+    for i = 1, #edges do
+        edges[i]:SetShown(shown and true or false)
+    end
 end
 
 local function makeSearchBox(parent, globalName, width, placeholder, onChanged)
@@ -139,16 +174,23 @@ local function statusIcon(st)
     return ns.CROSS
 end
 
-local function questTagSuffix(q)
+local function questTagSuffix(q, faction)
     local t = {}
+    local cross = ns.GetCrossTerritoryKind and ns.GetCrossTerritoryKind(q.zoneTerritory, faction) or nil
+    if cross == "Alliance" then
+        t[#t + 1] = "|cff70b8ff[Allianz-Gebiet]|r"
+    elseif cross == "Horde" then
+        t[#t + 1] = "|cffff7575[Horde-Gebiet]|r"
+    end
     if q.isSecret then t[#t + 1] = "|cffe080ff[Geheim]|r" end
+    if q.isCraftingWrit then t[#t + 1] = "|cffdeb887[Verfügung]|r" end
     if q.starterItemId then t[#t + 1] = "|cffffd100[Drop]|r" end
     if q.centaurClan then t[#t + 1] = "|cffd4b475[" .. q.centaurClan .. "]|r" end
     if q.isBloodsail then t[#t + 1] = "|cffff7755[Blutsegel]|r" end
     if q.isPvP then t[#t + 1] = "|cffff5555[PvP]|r" end
     if q.tagId == 1 then t[#t + 1] = "|cffff9933[Elite]|r"
     elseif q.tagId == 81 then t[#t + 1] = "|cff66bbff[Dungeon]|r"
-    elseif q.tagId == 62 or q.tagId == 88 or q.tagId == 89 then t[#t + 1] = "|cffc77dff[Raid]|r" end
+    elseif q.isRaid or q.tagId == 62 or q.tagId == 88 or q.tagId == 89 then t[#t + 1] = "|cffc77dff[Raid]|r" end
     if #t == 0 then return "" end
     return " " .. table.concat(t, " ")
 end
@@ -171,6 +213,16 @@ local function showQuestTooltip(owner, q, faction)
         or (ns.RED .. "Fehlt noch|r")
     GameTooltip:AddDoubleLine("Status:", stTxt, 0.8, 0.8, 0.8)
     GameTooltip:AddDoubleLine("Gebiet:", tostring(q.zoneName or "-"), 0.8, 0.8, 0.8, 1, 1, 1)
+
+    local cross = ns.GetCrossTerritoryKind and ns.GetCrossTerritoryKind(q.zoneTerritory, faction) or nil
+    if cross == "Alliance" then
+        GameTooltip:AddDoubleLine("Territorium:", "|cff70b8ffAllianz-Gebiet|r (als Horde machbar)", 0.8, 0.8, 0.8)
+    elseif cross == "Horde" then
+        GameTooltip:AddDoubleLine("Territorium:", "|cffff7575Horde-Gebiet|r (als Allianz machbar)", 0.8, 0.8, 0.8)
+    end
+    if q.isCraftingWrit then
+        GameTooltip:AddDoubleLine("Kategorie:", "|cffdeb887Handwerksverfügung|r (in Einstellungen abschaltbar)", 0.8, 0.8, 0.8)
+    end
 
     if q.centaurClan then
         GameTooltip:AddDoubleLine("Zentaurenklan:", "|cffd4b475" .. q.centaurClan .. "klan|r", 0.8, 0.8, 0.8)
@@ -299,12 +351,13 @@ local function buildNavItems(summary)
                     if zs and zs.total > 0 then
                         local z100 = (zs.done >= zs.total)
                         navItems[#navItems + 1] = {
-                            kind     = "zone",
-                            zoneId   = zRec.id,
-                            label    = zRec.name,
-                            right    = z100 and (ns.GREEN .. "100%|r") or ns.FormatPercent(zs.done, zs.total),
-                            isDone   = z100,
-                            selected = (page == "zone" and db.ui.selectedZone == zRec.id),
+                            kind      = "zone",
+                            zoneId    = zRec.id,
+                            territory = zRec.territory,
+                            label     = zRec.name,
+                            right     = z100 and (ns.GREEN .. "100%|r") or ns.FormatPercent(zs.done, zs.total),
+                            isDone    = z100,
+                            selected  = (page == "zone" and db.ui.selectedZone == zRec.id),
                         }
                     end
                 end
@@ -317,6 +370,8 @@ local function updateNavList()
     if not navScroll then return end
     FauxScrollFrame_Update(navScroll, #navItems, NAV_NUM_ROWS, NAV_ROW_H)
     local offset = FauxScrollFrame_GetOffset(navScroll)
+    local curPlayerZone = ns.GetPlayerZoneId and ns.GetPlayerZoneId() or nil
+    local vf = ns.GetViewFaction()
 
     for i = 1, NAV_NUM_ROWS do
         local row = navRowsUI[i]
@@ -329,10 +384,33 @@ local function updateNavList()
             row.selBg:SetShown(item.selected and true or false)
             row.catBg:SetShown(item.kind == "cat" or item.kind == "page")
 
+            local isCurZone = (item.kind == "zone" and curPlayerZone ~= nil and item.zoneId == curPlayerZone)
+            setThinBorderShown(row.curBorder, isCurZone)
+            if row.curGlow then
+                row.curGlow:SetShown(isCurZone and not item.selected)
+            end
+
+            local cross = (item.kind == "zone" and ns.GetCrossTerritoryKind) and ns.GetCrossTerritoryKind(item.territory, vf) or nil
+            if row.territoryBg then
+                if cross == "Alliance" then
+                    row.territoryBg:SetColorTexture(0.18, 0.52, 0.96, 0.12)
+                    row.territoryBg:Show()
+                elseif cross == "Horde" then
+                    row.territoryBg:SetColorTexture(0.90, 0.24, 0.22, 0.12)
+                    row.territoryBg:Show()
+                else
+                    row.territoryBg:Hide()
+                end
+            end
+
             if item.kind == "zone" then
                 row.left:SetPoint("LEFT", 14, 0)
                 local mark = item.isDone and (ns.CHECK_SMALL .. " ") or (ns.ICON_DOT .. " ")
-                local col = item.selected and "|cffffea70" or (item.isDone and "|cff88ff99" or "|cffffffff")
+                local col = item.selected and "|cffffea70"
+                    or (item.isDone and "|cff88ff99")
+                    or (cross == "Alliance" and "|cff9ecbff")
+                    or (cross == "Horde" and "|cffffb3b3")
+                    or "|cffffffff"
                 row.left:SetText(mark .. col .. item.label .. "|r")
                 row.right:SetText("|cffcccccc" .. (item.right or "") .. "|r")
             elseif item.kind == "cat" then
@@ -399,6 +477,7 @@ local function updateQuestRows()
     if not questScroll then return end
     FauxScrollFrame_Update(questScroll, #questRowsData, QUEST_NUM_ROWS, QUEST_ROW_H)
     local offset = FauxScrollFrame_GetOffset(questScroll)
+    local vf = ns.GetViewFaction()
 
     for i = 1, QUEST_NUM_ROWS do
         local r = questRowsUI[i]
@@ -410,9 +489,32 @@ local function updateQuestRows()
             r:Show()
             local q = d.quest
             local isDone = ns.IsStatusDone(d.status)
-            local col = isDone and "|cff80e88f" or (d.status == "active" and "|cffffe066" or "|cffffffff")
+            local cross = ns.GetCrossTerritoryKind and ns.GetCrossTerritoryKind(q.zoneTerritory, vf) or nil
+
+            if r.territoryBg and r.territoryBar then
+                if cross == "Alliance" then
+                    r.territoryBg:SetColorTexture(0.18, 0.52, 0.96, 0.16)
+                    r.territoryBg:Show()
+                    r.territoryBar:SetColorTexture(0.35, 0.72, 1.00, 0.85)
+                    r.territoryBar:Show()
+                elseif cross == "Horde" then
+                    r.territoryBg:SetColorTexture(0.90, 0.24, 0.22, 0.16)
+                    r.territoryBg:Show()
+                    r.territoryBar:SetColorTexture(1.00, 0.38, 0.35, 0.85)
+                    r.territoryBar:Show()
+                else
+                    r.territoryBg:Hide()
+                    r.territoryBar:Hide()
+                end
+            end
+
+            local col = isDone and "|cff80e88f"
+                or (d.status == "active" and "|cffffe066")
+                or (cross == "Alliance" and "|cff9ecbff")
+                or (cross == "Horde" and "|cffffb3b3")
+                or "|cffffffff"
             r.left:SetText(string.format("%s |cff999999[%d]|r %s%s|r%s",
-                statusIcon(d.status), q.level or 0, col, q.name, questTagSuffix(q)))
+                statusIcon(d.status), q.level or 0, col, q.name, questTagSuffix(q, vf)))
             r.right:SetText("|cff9d9d9d" .. (d.starter or "") .. "|r")
         end
     end
@@ -504,6 +606,7 @@ local function updateDropRows()
     if not dropScroll then return end
     FauxScrollFrame_Update(dropScroll, #dropRowsData, DROP_NUM_ROWS, DROP_ROW_H)
     local offset = FauxScrollFrame_GetOffset(dropScroll)
+    local vf = ns.GetViewFaction()
 
     for i = 1, DROP_NUM_ROWS do
         local r = dropRowsUI[i]
@@ -515,9 +618,24 @@ local function updateDropRows()
             r:Show()
             local dRec = d.drop
             local q = dRec.quest
+            local cross = ns.GetCrossTerritoryKind and ns.GetCrossTerritoryKind(q.zoneTerritory, vf) or nil
+            if r.territoryBg then
+                if cross == "Alliance" then
+                    r.territoryBg:SetColorTexture(0.18, 0.52, 0.96, 0.14)
+                    r.territoryBg:Show()
+                elseif cross == "Horde" then
+                    r.territoryBg:SetColorTexture(0.90, 0.24, 0.22, 0.14)
+                    r.territoryBg:Show()
+                else
+                    r.territoryBg:Hide()
+                end
+            end
             r.icon:SetTexture(ns.GetItemIconSafe(dRec.itemId))
             local tag = (dRec.kind == "starter") and "|cffffd100[Start]|r" or "|cff66ccff[Ziel]|r"
-            local col = ns.IsStatusDone(d.status) and "|cff80e88f" or "|cffffffff"
+            local col = ns.IsStatusDone(d.status) and "|cff80e88f"
+                or (cross == "Alliance" and "|cff9ecbff")
+                or (cross == "Horde" and "|cffffb3b3")
+                or "|cffffffff"
             r.left:SetText(string.format("%s %s%s|r %s |cff999999- %s (%s)|r",
                 statusIcon(d.status), col, dRec.itemName, tag, q.name, q.zoneName or "-"))
 
@@ -663,6 +781,10 @@ local function buildDropsWindow()
             st:SetColorTexture(1, 1, 1, 0.03)
         end
 
+        r.territoryBg = r:CreateTexture(nil, "BACKGROUND", nil, 2)
+        r.territoryBg:SetAllPoints()
+        r.territoryBg:Hide()
+
         local hl = r:CreateTexture(nil, "HIGHLIGHT")
         hl:SetAllPoints()
         hl:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
@@ -796,6 +918,16 @@ local function buildSettingsWindow()
 
     local opts = {
         {
+            key   = "hideRaids",
+            label = "Raid- / Schlachtzug-Quests ausblenden",
+            desc  = "Blendet alle Schlachtzug-Instanzen (MC, BWL, ZG, AQ, Naxxramas, Onyxia) sowie 10er/20er/40er Raid-Quests aus.",
+        },
+        {
+            key   = "hideCraftingWrits",
+            label = "Handwerksverfügungen ausblenden",
+            desc  = "Schaltet alle Handwerksverfügungen (Craftsman's Writs in WoW Forever & Östliche Pestländer) ein oder aus.",
+        },
+        {
             key   = "hidePvP",
             label = "PvP- & Schlachtfeld-Quests ausblenden",
             desc  = "Blendet alle PvP-markierten Quests sowie Schlachtfelder aus.",
@@ -803,12 +935,7 @@ local function buildSettingsWindow()
         {
             key   = "hideBloodsail",
             label = "Blutsegelbukaniere-Quests ausblenden",
-            desc  = "Klammer Piraten-Quests der Blutsegelbukaniere aus (da diese feindlichen Ruf bei Beutebucht erfordern).",
-        },
-        {
-            key   = "hideSecret",
-            label = "Geheime Quests ([Geheim]) ausblenden",
-            desc  = "Blendet versteckte / geheime Quests ohne Karten-Ausrufezeichen (z. B. Huhn, Schleim, Geister-Quest, versteckte Bücher) aus.",
+            desc  = "Klammert Piraten-Quests der Blutsegelbukaniere aus (da diese feindlichen Ruf bei Beutebucht erfordern).",
         },
         {
             key   = "bothCentaurClans",
@@ -1108,6 +1235,16 @@ local function buildZonePanel(parent)
             st:SetColorTexture(1, 1, 1, 0.03)
         end
 
+        r.territoryBg = r:CreateTexture(nil, "BACKGROUND", nil, 2)
+        r.territoryBg:SetAllPoints()
+        r.territoryBg:Hide()
+
+        r.territoryBar = r:CreateTexture(nil, "ARTWORK")
+        r.territoryBar:SetPoint("TOPLEFT", 0, -1)
+        r.territoryBar:SetPoint("BOTTOMLEFT", 0, 1)
+        r.territoryBar:SetWidth(2)
+        r.territoryBar:Hide()
+
         local hl = r:CreateTexture(nil, "HIGHLIGHT")
         hl:SetAllPoints()
         hl:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
@@ -1273,9 +1410,21 @@ local function buildMainWindow()
         r.catBg:SetAllPoints()
         r.catBg:SetColorTexture(1, 0.82, 0, 0.07)
 
+        r.territoryBg = r:CreateTexture(nil, "BACKGROUND", nil, 1)
+        r.territoryBg:SetAllPoints()
+        r.territoryBg:Hide()
+
+        r.curGlow = r:CreateTexture(nil, "BACKGROUND", nil, 2)
+        r.curGlow:SetAllPoints()
+        r.curGlow:SetColorTexture(0.20, 0.85, 0.35, 0.08)
+        r.curGlow:Hide()
+
         r.selBg = r:CreateTexture(nil, "BORDER")
         r.selBg:SetAllPoints()
         r.selBg:SetColorTexture(0.0, 0.75, 1.0, 0.20)
+
+        r.curBorder = createThinBorder(r, 0.28, 0.92, 0.44, 0.68)
+        setThinBorderShown(r.curBorder, false)
 
         local hl = r:CreateTexture(nil, "HIGHLIGHT")
         hl:SetAllPoints()
