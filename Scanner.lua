@@ -11,6 +11,7 @@ ns.questList  = {} -- sortierte Liste aller gültigen WoW-Forever-Quests (ohne K
 ns.zones      = {} -- [zoneId] = { id, name, normName, catId, catName, quests = { qRec, ... } }
 ns.categories = {} -- sortierte Liste { id, name, zones = { zRec, ... } }
 ns.drops      = {} -- Liste aller Quest-Drops (Starter-Drops & Ziel-Drops)
+ns.dungeons   = {} -- nach Stufe geordnete Liste aller Dungeons { id, name, minLevel, maxLevel, quests = { qRec, ... } }
 
 local QuestieDB, ZoneDB, DropDB, QuestieCorrections, QuestieQuestBlacklist, QuestieEvent, QuestiePlayer, l10n
 
@@ -579,7 +580,8 @@ end
 local function resolveQuestZoneId(questId, zoneOrSort, startedBy, finishedBy)
     zoneOrSort = zoneOrSort or 0
     if zoneOrSort == -676 then return 141 end -- Nachtelfen -> Teldrassil
-    if zoneOrSort == 16985 then return 16667 end -- The Shaper's Terrace zusammenführen
+    if zoneOrSort == 16560 then return 16544 end -- Stadt Dalaran zusammenführen
+    if zoneOrSort == 16985 then return 16667 end -- Die Terrasse des Formers zusammenführen
 
     if zoneOrSort > 0 then
         if ZoneDB and ZoneDB.GetParentZoneId then
@@ -852,6 +854,7 @@ function ns.StartScanner()
     wipe(ns.zones)
     wipe(ns.categories)
     wipe(ns.drops)
+    wipe(ns.dungeons)
 
     ns.scanTotal    = #idList
     ns.scanProgress = 0
@@ -941,6 +944,12 @@ function ns.StartScanner()
                                     or RAID_ZONE_IDS[zoneOrSort]
                                     or false
 
+                                local isDungeon = (not isRaid) and (
+                                    (zMeta.catId == 9)
+                                    or (tagId == 81)
+                                    or (QuestieDB.IsDungeonQuest and QuestieDB.IsDungeonQuest(qid))
+                                ) or false
+
                                 local starterNpcId   = (type(startedBy) == "table" and type(startedBy[1]) == "table" and startedBy[1][1]) or nil
                                 local starterObjId   = (type(startedBy) == "table" and type(startedBy[2]) == "table" and startedBy[2][1]) or nil
                                 local starterItemIds = (type(startedBy) == "table" and type(startedBy[3]) == "table" and #startedBy[3] > 0) and startedBy[3] or nil
@@ -963,6 +972,7 @@ function ns.StartScanner()
                                     tagName        = tagName,
                                     isPvP          = isPvP,
                                     isRaid         = isRaid,
+                                    isDungeon      = isDungeon,
                                     isCraftingWrit = isWrit,
                                     isRepeatable   = false,
                                     isEvent        = isHoliday,
@@ -970,6 +980,7 @@ function ns.StartScanner()
                                     secretHint     = secretHint,
                                     centaurClan    = centaurClan, -- "Gelkis" | "Magram" | nil
                                     isBloodsail    = isBloodsail,
+                                    startedBy      = startedBy,
                                     starterNpcId   = starterNpcId,
                                     starterObjId   = starterObjId,
                                     starterItemId  = starterItemIds and starterItemIds[1] or nil,
@@ -1131,6 +1142,46 @@ function ns.FinalizeScan()
         if a.quest.zoneName ~= b.quest.zoneName then return a.quest.zoneName < b.quest.zoneName end
         if a.quest.level ~= b.quest.level then return a.quest.level < b.quest.level end
         return a.itemName < b.itemName
+    end)
+
+    -- Nach Stufe geordnete Dungeon-Liste für das eigene Dungeon-Quests-Fenster aufbauen
+    local dungMap = {}
+    for _, q in ipairs(ns.questList) do
+        if q.isDungeon and not q.isRaid then
+            local dId = (q.catId == 9) and q.zoneId or 99999
+            local dName = (q.catId == 9) and q.zoneName or "Weitere Dungeon-Quests"
+            local dRec = dungMap[dId]
+            if not dRec then
+                dRec = {
+                    id       = dId,
+                    name     = dName,
+                    normName = ns.norm(dName),
+                    minLevel = 999,
+                    maxLevel = 0,
+                    sumLevel = 0,
+                    quests   = {},
+                }
+                dungMap[dId] = dRec
+                ns.dungeons[#ns.dungeons + 1] = dRec
+            end
+            local lvl = q.level or 0
+            if lvl > 0 then
+                if lvl < dRec.minLevel then dRec.minLevel = lvl end
+                if lvl > dRec.maxLevel then dRec.maxLevel = lvl end
+                dRec.sumLevel = dRec.sumLevel + lvl
+            end
+            dRec.quests[#dRec.quests + 1] = q
+        end
+    end
+    for _, dRec in ipairs(ns.dungeons) do
+        if dRec.minLevel == 999 then dRec.minLevel = 1 end
+        dRec.avgLevel = (#dRec.quests > 0) and (dRec.sumLevel / #dRec.quests) or dRec.minLevel
+    end
+    table.sort(ns.dungeons, function(a, b)
+        if a.id == 99999 or b.id == 99999 then return a.id < b.id end
+        if a.minLevel ~= b.minLevel then return a.minLevel < b.minLevel end
+        if a.avgLevel ~= b.avgLevel then return a.avgLevel < b.avgLevel end
+        return a.name < b.name
     end)
 
     ns.scannerReady = true
@@ -1392,4 +1443,225 @@ function ns.GetDetailedItemDrops(dropRec)
         return a.name < b.name
     end)
     return out
+end
+
+-- ------------------------------------------------------------------ Karten-Startpunkt & Vorquest-Ermittlung (rein lesend aus QuestieDB / ZoneDB)
+local startMapCache = {}
+
+local function isNpcFriendly(npcId, faction)
+    if not QuestieDB or not QuestieDB.QueryNPCSingle then return true end
+    local f = QuestieDB.QueryNPCSingle(npcId, "friendlyToFaction")
+    if type(f) ~= "string" or f == "" then return true end
+    if faction == "Alliance" then
+        return f:find("A", 1, true) ~= nil
+    elseif faction == "Horde" then
+        return f:find("H", 1, true) ~= nil
+    end
+    return true
+end
+
+local function resolveOutdoorCoords(areaId, x, y, fallbackDungeonId)
+    if areaId and areaId > 0 and ZoneDB then
+        local pArea = ZoneDB.GetParentZoneId and ZoneDB:GetParentZoneId(areaId)
+        local effArea = (pArea and pArea > 0) and pArea or areaId
+        local isDung = ZoneDB.IsDungeonZone and ZoneDB.IsDungeonZone(effArea)
+        if not isDung and ZoneDB.GetUiMapIdByAreaId and x and y and x >= 0 and y >= 0 then
+            local ok, uiMapId = pcall(ZoneDB.GetUiMapIdByAreaId, ZoneDB, effArea)
+            if ok and uiMapId and uiMapId > 0 then
+                return uiMapId, effArea, resolveZoneMeta(effArea).name, x, y, false
+            end
+        end
+        -- Liegt der Punkt in einer Instanz -> Eingangs-Koordinaten in der offenen Welt ermitteln
+        if ZoneDB.GetDungeonLocation then
+            local okL, locs = pcall(ZoneDB.GetDungeonLocation, ZoneDB, effArea)
+            if (not okL or not locs) and fallbackDungeonId then
+                okL, locs = pcall(ZoneDB.GetDungeonLocation, ZoneDB, fallbackDungeonId)
+            end
+            if okL and type(locs) == "table" and type(locs[1]) == "table" then
+                local outArea, ex, ey = locs[1][1], locs[1][2], locs[1][3]
+                if outArea and ex and ey and ZoneDB.GetUiMapIdByAreaId then
+                    local okM, uiMapId = pcall(ZoneDB.GetUiMapIdByAreaId, ZoneDB, outArea)
+                    if okM and uiMapId and uiMapId > 0 then
+                        return uiMapId, outArea, resolveZoneMeta(outArea).name, ex, ey, true
+                    end
+                end
+            end
+        end
+    end
+    if fallbackDungeonId and ZoneDB and ZoneDB.GetDungeonLocation and ZoneDB.GetUiMapIdByAreaId then
+        local okL, locs = pcall(ZoneDB.GetDungeonLocation, ZoneDB, fallbackDungeonId)
+        if okL and type(locs) == "table" and type(locs[1]) == "table" then
+            local outArea, ex, ey = locs[1][1], locs[1][2], locs[1][3]
+            if outArea and ex and ey then
+                local okM, uiMapId = pcall(ZoneDB.GetUiMapIdByAreaId, ZoneDB, outArea)
+                if okM and uiMapId and uiMapId > 0 then
+                    return uiMapId, outArea, resolveZoneMeta(outArea).name, ex, ey, true
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- Liefert { uiMapId, areaId, zoneName, x, y, inDungeon, giverName, kind, summaryText } für den Queststart
+function ns.GetQuestStartMapInfo(q, faction)
+    if not q then return nil end
+    faction = faction or ns.GetViewFaction()
+    local cKey = q.id .. ":" .. faction
+    if startMapCache[cKey] ~= nil then
+        return startMapCache[cKey] or nil
+    end
+
+    local sb = q.startedBy
+    local fallbackDung = (q.catId == 9) and q.zoneId or nil
+    local best = nil
+
+    -- 1. NPC-Questgeber (bevorzugt passend zur Fraktion & in der offenen Welt)
+    if type(sb) == "table" and type(sb[1]) == "table" then
+        for pass = 1, 2 do
+            for i = 1, #sb[1] do
+                local nid = sb[1][i]
+                if pass == 2 or isNpcFriendly(nid, faction) then
+                    local nName = ns.GetNpcName(nid) or ("NPC #" .. nid)
+                    local spawns = QuestieDB and QuestieDB.QueryNPCSingle and QuestieDB.QueryNPCSingle(nid, "spawns")
+                    if type(spawns) == "table" then
+                        for sz, coords in pairs(spawns) do
+                            if type(coords) == "table" and coords[1] then
+                                local uiMapId, areaId, zName, x, y, inDung = resolveOutdoorCoords(sz, coords[1][1], coords[1][2], fallbackDung)
+                                if uiMapId then
+                                    local cand = {
+                                        uiMapId   = uiMapId,
+                                        areaId    = areaId,
+                                        zoneName  = zName,
+                                        x         = x,
+                                        y         = y,
+                                        inDungeon = inDung,
+                                        giverName = nName,
+                                        kind      = "npc",
+                                    }
+                                    if not inDung then
+                                        best = cand
+                                        break
+                                    elseif not best then
+                                        best = cand
+                                    end
+                                end
+                            end
+                        end
+                    end
+                    if not best then
+                        local uiMapId, areaId, zName, x, y, inDung = resolveOutdoorCoords(nil, nil, nil, fallbackDung)
+                        if uiMapId then
+                            best = { uiMapId = uiMapId, areaId = areaId, zoneName = zName, x = x, y = y, inDungeon = true, giverName = nName, kind = "npc" }
+                        end
+                    end
+                    if best and not best.inDungeon then break end
+                end
+            end
+            if best then break end
+        end
+    end
+
+    -- 2. Objekt-Questgeber
+    if not best and type(sb) == "table" and type(sb[2]) == "table" then
+        for i = 1, #sb[2] do
+            local oid = sb[2][i]
+            local oName = ns.GetObjectName(oid) or ("Objekt #" .. oid)
+            local oz, ox, oy = ns.GetObjectPrimarySpawn(oid)
+            local uiMapId, areaId, zName, x, y, inDung = resolveOutdoorCoords(oz, ox, oy, fallbackDung)
+            if uiMapId then
+                best = { uiMapId = uiMapId, areaId = areaId, zoneName = zName, x = x, y = y, inDungeon = inDung, giverName = "Objekt: " .. oName, kind = "object" }
+                if not inDung then break end
+            end
+        end
+    end
+
+    -- 3. Gegenstands-Drop als Queststarter
+    if not best and type(sb) == "table" and type(sb[3]) == "table" and #sb[3] > 0 then
+        local iid = sb[3][1]
+        local iName = (QuestieDB and QuestieDB.QueryItemSingle and QuestieDB.QueryItemSingle(iid, "name")) or ("Item #" .. iid)
+        local npcDrops = QuestieDB and QuestieDB.QueryItemSingle and QuestieDB.QueryItemSingle(iid, "npcDrops")
+        if type(npcDrops) == "table" then
+            for i = 1, math.min(#npcDrops, 15) do
+                local nz, nx, ny = ns.GetNpcPrimarySpawn(npcDrops[i])
+                local uiMapId, areaId, zName, x, y, inDung = resolveOutdoorCoords(nz, nx, ny, fallbackDung)
+                if uiMapId then
+                    best = { uiMapId = uiMapId, areaId = areaId, zoneName = zName, x = x, y = y, inDungeon = inDung, giverName = "Drop: " .. iName, kind = "item" }
+                    if not inDung then break end
+                end
+            end
+        end
+        if not best then
+            local uiMapId, areaId, zName, x, y, inDung = resolveOutdoorCoords(nil, nil, nil, fallbackDung)
+            if uiMapId then
+                best = { uiMapId = uiMapId, areaId = areaId, zoneName = zName, x = x, y = y, inDungeon = true, giverName = "Drop: " .. iName, kind = "item" }
+            end
+        end
+    end
+
+    -- 4. Fallback auf Dungeon-Eingang bzw. Questzone
+    if not best then
+        local uiMapId, areaId, zName, x, y, inDung = resolveOutdoorCoords(q.zoneId, nil, nil, fallbackDung)
+        if uiMapId then
+            best = { uiMapId = uiMapId, areaId = areaId, zoneName = zName, x = x, y = y, inDungeon = inDung, giverName = q.zoneName or "", kind = "zone" }
+        end
+    end
+
+    if best then
+        if best.inDungeon then
+            best.summaryText = string.format("Im Dungeon · Eingang: %s (%.1f, %.1f)", best.zoneName or "?", best.x or 0, best.y or 0)
+        else
+            best.summaryText = string.format("%s: %s (%.1f, %.1f)", best.zoneName or "?", best.giverName or "", best.x or 0, best.y or 0)
+        end
+    end
+
+    startMapCache[cKey] = best or false
+    return best
+end
+
+-- Ermittelt die erste noch offene Vorquest in einer Questreihe (damit man sieht, wo die Reihe überhaupt beginnt!)
+function ns.GetFirstMissingPreQuest(q, faction, compTable)
+    if not q then return nil end
+    compTable = compTable or ns.GetCompletionTable(faction)
+    local visited = { [q.id] = true }
+    local cur = q
+    local firstMissing = nil
+
+    for _ = 1, 10 do
+        local pre = cur.preSingle or cur.preGroup
+        if type(pre) ~= "table" or #pre == 0 then break end
+        local nextUncompleted = nil
+        local anyCompleted = false
+        for i = 1, #pre do
+            local pid = math.abs(pre[i])
+            if compTable[pid] then
+                anyCompleted = true
+            else
+                local cand = ns.quests[pid]
+                if cand and ns.IsQuestIncludedForFaction(cand, faction) and not nextUncompleted then
+                    nextUncompleted = cand
+                end
+            end
+        end
+        if not nextUncompleted then
+            for i = 1, #pre do
+                local pid = math.abs(pre[i])
+                if not compTable[pid] and ns.quests[pid] then
+                    nextUncompleted = ns.quests[pid]
+                    break
+                end
+            end
+        end
+        -- Bei preQuestSingle reicht EINE erfüllte Vorquest; bei preQuestGroup müssen ALLE erfüllt sein
+        if cur.preSingle and not cur.preGroup and anyCompleted then
+            break
+        end
+        if not nextUncompleted or visited[nextUncompleted.id] then
+            break
+        end
+        visited[nextUncompleted.id] = true
+        firstMissing = nextUncompleted
+        cur = nextUncompleted
+    end
+    return firstMissing
 end

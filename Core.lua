@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.4.0"
+ns.VERSION = "1.5.0"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 
@@ -17,6 +17,7 @@ ns.ICON_HORDE    = "|TInterface\\TargetingFrame\\UI-PVP-Horde:16:16:0:0:64:64:0:
 ns.TROPHY_ICON   = "Interface\\Icons\\INV_Misc_Trophy_Argent"
 ns.ICON_TROPHY   = "|TInterface\\Icons\\INV_Misc_Trophy_Argent:13:13:0:0:64:64:5:59:5:59|t"
 ns.ICON_DROPS    = "|TInterface\\GossipFrame\\AvailableQuestIcon:13:13:0:0|t"
+ns.ICON_DUNGEON  = "|TInterface\\Icons\\INV_Misc_Key_03:13:13:0:0:64:64:5:59:5:59|t"
 ns.ICON_GEAR     = "|TInterface\\Buttons\\UI-OptionsButton:14:14:0:0|t"
 ns.ICON_DOT      = "|TInterface\\Common\\Indicator-Gray:10:10:0:0|t"
 
@@ -169,8 +170,9 @@ local DEFAULTS = {
         viewFaction  = nil,       -- "Alliance" | "Horde" (Wechsel erfolgt in den Einstellungen)
         selectedZone = nil,
         questFilter  = "missing", -- "missing" | "all" | "completed"
-        dropMode     = "starter", -- "starter" | "objective" | "all"
-        dropFilter   = "missing", -- "all" | "missing" | "completed"
+        dropMode      = "starter", -- "starter" | "objective" | "all"
+        dropFilter    = "missing", -- "all" | "missing" | "completed"
+        dungeonFilter = "missing", -- "missing" | "active" | "all" | "completed"
     },
 }
 
@@ -371,6 +373,17 @@ function ns.ScanActiveQuestLog()
             local _, _, _, isHeader, _, _, _, questID = GetQuestLogTitle(i)
             if not isHeader and questID and questID > 0 then
                 ns.activeQuestLog[questID] = true
+            end
+        end
+    end
+    -- Zusätzlich rein lesend mit Questies aktivem Questlog abgleichen
+    if QuestieLoader and type(QuestieLoader.ImportModule) == "function" then
+        local ok, QP = pcall(QuestieLoader.ImportModule, QuestieLoader, "QuestiePlayer")
+        if ok and QP and type(QP.currentQuestlog) == "table" then
+            for qid, entry in pairs(QP.currentQuestlog) do
+                if entry and type(qid) == "number" and qid > 0 then
+                    ns.activeQuestLog[qid] = true
+                end
             end
         end
     end

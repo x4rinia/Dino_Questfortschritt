@@ -4,13 +4,14 @@ local _, ns = ...
 
 local W, H = 760, 545
 local DROPS_W, DROPS_H = 620, 470
+local DUNG_W, DUNG_H   = 640, 500
 local SET_W, SET_H     = 505, 542
 local BACKDROP = BackdropTemplateMixin and "BackdropTemplate" or nil
 local FONT_SIZES = { [1] = 10, [2] = 12, [3] = 14 }
 
--- Drei getrennte Fenster: Hauptfenster (Erfolge), Quest-Drops-Fenster, Einstellungs-Fenster
-local frame, dropsFrame, settingsFrame
-local topBar, topBarText, topSubText, gesamtBtn, openDropsBtn, openSettingsBtn, footerText
+-- Vier getrennte Fenster: Hauptfenster (Erfolge), Dungeon-Quests-Fenster, Quest-Drops-Fenster, Einstellungs-Fenster
+local frame, dungeonsFrame, dropsFrame, settingsFrame
+local topBar, topBarText, topSubText, gesamtBtn, openDungeonsBtn, openDropsBtn, openSettingsBtn, footerText
 local fontButtons = {}
 
 -- Hauptfenster-Elemente
@@ -32,6 +33,16 @@ local dropSearchTxt              = ""
 local dropModeBtns, dropStatBtns = {}, {}
 local dropCountText
 
+-- Extra-Fenster: Dungeon-Quests + Weltkarten-Startpin
+local dungScroll, dungRowsUI     = nil, {}
+local dungRowsData               = {}
+local dungSearchTxt              = ""
+local dungFilterBtns             = {}
+local dungCollapsed              = {} -- [dungeonId] = true wenn eingeklappt
+local dungCountText
+local activePinnedQuestId        = nil
+local mapPin, mapPinWatcher      = nil, nil
+
 -- Extra-Fenster: Einstellungen
 local settingsChecks    = {}
 local factionChoiceBtns = {}
@@ -40,6 +51,7 @@ local charInfoText
 local NAV_ROW_H, NAV_NUM_ROWS     = 22, 17
 local QUEST_ROW_H, QUEST_NUM_ROWS = 22, 12
 local DROP_ROW_H, DROP_NUM_ROWS   = 24, 14
+local DUNG_ROW_H, DUNG_NUM_ROWS   = 22, 16
 
 -- ------------------------------------------------------------------ Basis-Helfer
 local function setDialogBackdrop(f)
@@ -157,6 +169,10 @@ local function applyFontSize()
         if r.left then r.left:SetFont(face, sz, flags) end
         if r.right then r.right:SetFont(face, math.max(9, sz - 1), flags) end
     end
+    for _, r in ipairs(dungRowsUI) do
+        if r.left then r.left:SetFont(face, sz, flags) end
+        if r.right then r.right:SetFont(face, math.max(9, sz - 1), flags) end
+    end
 
     for k, btn in pairs(fontButtons) do
         if k == idx then btn:LockHighlight() else btn:UnlockHighlight() end
@@ -267,7 +283,7 @@ local function showQuestTooltip(owner, q, faction)
     end
 
     GameTooltip:AddLine(" ")
-    GameTooltip:AddLine("Shift-Klick: Quest in den Chat verlinken", 0.65, 0.85, 1)
+    GameTooltip:AddLine("Rechtsklick: Queststart auf der Karte zeigen · Shift-Klick: Chat-Link", 0.65, 0.85, 1)
     GameTooltip:Show()
 end
 
@@ -693,6 +709,591 @@ local function refreshDropsWindow()
     updateDropRows()
 end
 
+-- ------------------------------------------------------------------ Weltkarten-Startpin (taintfrei auf WorldMapFrame-Canvas)
+local function ensureWorldMapPin()
+    if mapPin then return mapPin end
+    if not WorldMapFrame then return nil end
+    local canvas = (type(WorldMapFrame.GetCanvas) == "function" and WorldMapFrame:GetCanvas())
+        or (WorldMapFrame.ScrollContainer and WorldMapFrame.ScrollContainer.Child)
+    if not canvas then return nil end
+
+    local pin = CreateFrame("Button", "DinoQuestfortschrittMapPin", canvas)
+    pin:SetSize(30, 30)
+    pin:EnableMouse(true)
+    pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+
+    local glow = pin:CreateTexture(nil, "BACKGROUND")
+    glow:SetSize(44, 44)
+    glow:SetPoint("CENTER")
+    glow:SetTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+    glow:SetBlendMode("ADD")
+    glow:SetVertexColor(0.10, 0.90, 1.00, 0.90)
+    pin.glow = glow
+
+    local ring = pin:CreateTexture(nil, "BORDER")
+    ring:SetSize(26, 26)
+    ring:SetPoint("CENTER")
+    ring:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+    ring:SetVertexColor(0.05, 0.12, 0.18, 0.92)
+
+    local ico = pin:CreateTexture(nil, "ARTWORK")
+    ico:SetSize(20, 20)
+    ico:SetPoint("CENTER", 0, 1)
+    ico:SetTexture("Interface\\GossipFrame\\AvailableQuestIcon")
+    pin.icon = ico
+
+    local lblBox = CreateFrame("Frame", nil, pin, BACKDROP)
+    lblBox:SetHeight(20)
+    lblBox:SetPoint("BOTTOM", pin, "TOP", 0, 3)
+    setBoxBackdrop(lblBox, 0.04, 0.08, 0.12, 0.92, 0.00, 0.82, 1.00)
+    pin.lblBox = lblBox
+
+    local lbl = lblBox:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    lbl:SetPoint("CENTER", 0, 0)
+    pin.label = lbl
+
+    pin:SetScript("OnEnter", function(self)
+        if not self.info or not self.quest then return end
+        local q = self.quest
+        local inf = self.info
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddDoubleLine(
+            string.format("|cff00d8ff[%d] %s|r", q.level or 0, q.name or "Quest"),
+            string.format("|cff888888#%d|r", q.id or 0)
+        )
+        if self.forDungeonName and self.forDungeonName ~= "" then
+            GameTooltip:AddDoubleLine("Dungeon:", "|cff66bbff" .. self.forDungeonName .. "|r", 0.8, 0.8, 0.8)
+        end
+        if self.isPreQuestFor then
+            GameTooltip:AddLine("|cffffaa44Vorquest für: " .. self.isPreQuestFor .. "|r")
+        end
+        GameTooltip:AddDoubleLine("Startgebiet:", tostring(inf.zoneName or "-"), 0.8, 0.8, 0.8, 1, 1, 1)
+        GameTooltip:AddDoubleLine(
+            inf.inDungeon and "Questgeber (im Dungeon):" or "Queststart:",
+            tostring(inf.giverName or "-"),
+            0.8, 0.8, 0.8, 1, 0.82, 0
+        )
+        if inf.x and inf.y then
+            GameTooltip:AddDoubleLine(
+                inf.inDungeon and "Dungeon-Eingang:" or "Koordinaten:",
+                string.format("|cff33ff66%.1f, %.1f|r", inf.x, inf.y),
+                0.8, 0.8, 0.8
+            )
+        end
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Rechtsklick: Markierung ausblenden", 0.65, 0.85, 1)
+        GameTooltip:Show()
+    end)
+    pin:SetScript("OnLeave", GameTooltip_Hide)
+    pin:SetScript("OnClick", function(self, btn)
+        if btn == "RightButton" then
+            self.active = false
+            activePinnedQuestId = nil
+            self:Hide()
+            if dungeonsFrame and dungeonsFrame:IsShown() then
+                ns.RefreshUI()
+            end
+        elseif IsModifiedClick("CHATLINK") and self.quest then
+            ns.TryInsertQuestLink(self.quest.id, self.quest.name, self.quest.level)
+        end
+    end)
+
+    mapPinWatcher = CreateFrame("Frame", nil, WorldMapFrame)
+    mapPinWatcher.elapsed = 0
+    mapPinWatcher:SetScript("OnUpdate", function(self, dt)
+        if not pin.active or not WorldMapFrame:IsShown() then
+            if pin:IsShown() then pin:Hide() end
+            return
+        end
+        local curMap = type(WorldMapFrame.GetMapID) == "function" and WorldMapFrame:GetMapID() or nil
+        if curMap ~= pin.uiMapId then
+            if pin:IsShown() then pin:Hide() end
+            return
+        end
+        local c = (type(WorldMapFrame.GetCanvas) == "function" and WorldMapFrame:GetCanvas()) or canvas
+        local cw, ch = c:GetWidth(), c:GetHeight()
+        if not cw or not ch or cw <= 0 or ch <= 0 then return end
+
+        if pin:GetParent() ~= c then pin:SetParent(c) end
+        pin:SetFrameStrata(c:GetFrameStrata())
+        pin:SetFrameLevel(math.min(9900, (c:GetFrameLevel() or 10) + 220))
+        pin:ClearAllPoints()
+        pin:SetPoint("CENTER", c, "TOPLEFT", (pin.x / 100) * cw, -(pin.y / 100) * ch)
+        if not pin:IsShown() then pin:Show() end
+
+        self.elapsed = (self.elapsed or 0) + (dt or 0.016)
+        local pulse = 0.5 + 0.5 * math.sin(self.elapsed * 4.5)
+        local gSize = 38 + pulse * 14
+        pin.glow:SetSize(gSize, gSize)
+        pin.glow:SetAlpha(0.55 + pulse * 0.40)
+    end)
+
+    pin:Hide()
+    mapPin = pin
+    return pin
+end
+
+function ns.ShowQuestStartOnMap(q, faction, preferMissingPreQuest)
+    if not q then return end
+    faction = faction or ns.GetViewFaction()
+    local targetQ = q
+    local isPreFor = nil
+
+    if preferMissingPreQuest and ns.GetFirstMissingPreQuest then
+        local preQ = ns.GetFirstMissingPreQuest(q, faction)
+        if preQ then
+            targetQ = preQ
+            isPreFor = q.name
+        end
+    end
+
+    local info = ns.GetQuestStartMapInfo and ns.GetQuestStartMapInfo(targetQ, faction)
+    if not info or not info.uiMapId then
+        ns.Print("Für '" .. tostring(targetQ.name or "Quest") .. "' konnte kein Kartenpunkt gefunden werden.")
+        return
+    end
+
+    -- Großes Hauptfenster ausblenden, falls offen, damit die Weltkarte frei sichtbar ist (Dungeon-Fenster bleibt rechts daneben offen!)
+    if frame and frame:IsShown() then
+        frame:Hide()
+    end
+
+    -- Taintfreies Öffnen der Weltkarte (kompatibel mit WoW Forever / 12.x C_Map.OpenWorldMap)
+    if C_Map and C_Map.OpenWorldMap then
+        if InCombatLockdown and InCombatLockdown() then
+            ns.Print("Die Weltkarte kann während des Kampfes nicht automatisch umgeschaltet werden.")
+            return
+        end
+        C_Map.OpenWorldMap(info.uiMapId)
+    elseif WorldMapFrame then
+        if not WorldMapFrame:IsShown() then
+            if ShowUIPanel then ShowUIPanel(WorldMapFrame) else WorldMapFrame:Show() end
+        end
+        if WorldMapFrame.SetMapID then
+            WorldMapFrame:SetMapID(info.uiMapId)
+        end
+    end
+
+    local pin = ensureWorldMapPin()
+    if pin then
+        pin.quest          = targetQ
+        pin.info           = info
+        pin.uiMapId        = info.uiMapId
+        pin.x              = info.x or 50
+        pin.y              = info.y or 50
+        pin.forDungeonName = (q.catId == 9) and q.zoneName or nil
+        pin.isPreQuestFor  = isPreFor
+        pin.active         = true
+
+        local tagTxt = string.format("|cff00d8ff[%d]|r |cffffffff%s|r |cff88ff99(%.1f, %.1f)|r",
+            targetQ.level or 0, targetQ.name or "Quest", pin.x, pin.y)
+        pin.label:SetText(tagTxt)
+        pin.lblBox:SetWidth(math.max(90, (pin.label:GetStringWidth() or 120) + 16))
+        pin:Show()
+    end
+
+    activePinnedQuestId = q.id
+    if dungeonsFrame and dungeonsFrame:IsShown() then
+        -- Falls das Dungeon-Fenster noch mittig liegen würde, rechts neben der Karte halten (sofern nicht selbst gezogen)
+        if not dungeonsFrame.userMoved then
+            dungeonsFrame:ClearAllPoints()
+            dungeonsFrame:SetPoint("RIGHT", UIParent, "RIGHT", -20, 0)
+        end
+        ns.RefreshUI()
+    end
+end
+
+-- ------------------------------------------------------------------ Extra-Fenster 3: Dungeon-Quests (sortiert + Klick zeigt Start auf Karte)
+local function showDungeonQuestTooltip(owner, d, faction)
+    if not d or not d.quest then return end
+    local q = d.quest
+    local comp = ns.GetCompletionTable(faction)
+
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:AddDoubleLine(
+        string.format("|cffffd100[%d] %s|r", q.level or 0, q.name),
+        string.format("|cff888888#%d|r", q.id)
+    )
+    GameTooltip:AddDoubleLine("Dungeon:", "|cff66bbff" .. tostring(d.dungeonName or q.zoneName or "-") .. "|r", 0.8, 0.8, 0.8)
+
+    local stTxt = (d.status == "completed" and (ns.GREEN .. "Erledigt (lt. Questie)|r"))
+        or (d.status == "alt_completed" and (ns.CYAN .. "Als erledigt gewertet (Alternativpfad)|r"))
+        or (d.status == "active" and (ns.GOLD .. "Aktuell in deinem Questlog!|r"))
+        or (ns.RED .. "Noch offen|r")
+    GameTooltip:AddDoubleLine("Questie-Status:", stTxt, 0.8, 0.8, 0.8)
+
+    if d.startInfo then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Wo beginnt diese Quest?", 1, 0.82, 0)
+        if d.startInfo.inDungeon then
+            GameTooltip:AddLine("  Startet direkt im Dungeon bei: |cffffffff" .. tostring(d.startInfo.giverName or "-") .. "|r", 0.9, 0.9, 0.9, true)
+            GameTooltip:AddLine(string.format("  Dungeon-Eingang: |cff33ff66%s (%.1f, %.1f)|r",
+                tostring(d.startInfo.zoneName or "-"), d.startInfo.x or 0, d.startInfo.y or 0), 0.9, 0.9, 0.9)
+        else
+            GameTooltip:AddLine(string.format("  |cff33ff66%s|r - |cffffffff%s|r |cffcccccc(%.1f, %.1f)|r",
+                tostring(d.startInfo.zoneName or "-"), tostring(d.startInfo.giverName or "-"),
+                d.startInfo.x or 0, d.startInfo.y or 0), 1, 1, 1, true)
+        end
+    end
+
+    if d.missingPre then
+        local pInfo = ns.GetQuestStartMapInfo and ns.GetQuestStartMapInfo(d.missingPre, faction)
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("|cffff9933Offene Vorquest (Start der Reihe):|r", 1, 0.82, 0)
+        GameTooltip:AddLine(string.format("  %s [%d] %s (#%d)",
+            ns.CROSS_SMALL, d.missingPre.level or 0, d.missingPre.name or "?", d.missingPre.id), 1, 0.85, 0.65)
+        if pInfo and pInfo.summaryText then
+            GameTooltip:AddLine("  Startet in: |cff88ddff" .. pInfo.summaryText .. "|r", 0.85, 0.9, 1, true)
+        end
+    else
+        local pre = q.preSingle or q.preGroup
+        if type(pre) == "table" and #pre > 0 then
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine("Vorquest:", 1, 0.82, 0)
+            for i = 1, math.min(#pre, 3) do
+                local pid = math.abs(pre[i])
+                local pq = ns.quests[pid]
+                local mark = comp[pid] and ns.CHECK_SMALL or ns.CROSS_SMALL
+                GameTooltip:AddLine(string.format("  %s %s (#%d)", mark, pq and pq.name or ("Quest #" .. pid), pid), 0.85, 0.85, 0.85)
+            end
+        end
+    end
+
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine("Linksklick: Queststart auf der Weltkarte markieren", 0.40, 0.95, 1)
+    if d.missingPre then
+        GameTooltip:AddLine("Strg + Klick: Erste offene Vorquest auf der Karte markieren", 1, 0.75, 0.35)
+    end
+    GameTooltip:AddLine("Shift + Klick: Quest in den Chat verlinken", 0.65, 0.85, 1)
+    GameTooltip:Show()
+end
+
+local function updateDungeonRows()
+    if not dungScroll then return end
+    FauxScrollFrame_Update(dungScroll, #dungRowsData, DUNG_NUM_ROWS, DUNG_ROW_H)
+    local offset = FauxScrollFrame_GetOffset(dungScroll)
+
+    for i = 1, DUNG_NUM_ROWS do
+        local r = dungRowsUI[i]
+        local d = dungRowsData[i + offset]
+        if not d then
+            r:Hide()
+        else
+            r.data = d
+            r:Show()
+            if d.kind == "header" then
+                r.hdrBg:Show()
+                r.pinBg:Hide()
+                r.left:SetPoint("LEFT", 6, 0)
+                local sign = d.collapsed and "[+] " or "[-] "
+                local lvlTxt = (d.minLevel and d.maxLevel and d.maxLevel > 0)
+                    and string.format(" |cffbbbbbb(Stufe %d-%d)|r", d.minLevel, d.maxLevel) or ""
+                r.left:SetText("|cffffd100" .. sign .. d.name .. "|r" .. lvlTxt)
+
+                local rCol = (d.done >= d.total and d.total > 0) and ns.GREEN or "|cffdddddd"
+                local actTag = (d.activeCount and d.activeCount > 0)
+                    and string.format("|cffffe066%d im Log|r · ", d.activeCount) or ""
+                r.right:SetText(string.format("%s%s%d / %d (%s)|r",
+                    actTag, rCol, d.done, d.total, ns.FormatPercent(d.done, d.total)))
+            else
+                r.hdrBg:Hide()
+                local q = d.quest
+                r.pinBg:SetShown(activePinnedQuestId ~= nil and q.id == activePinnedQuestId)
+                r.left:SetPoint("LEFT", 14, 0)
+
+                local isDone = ns.IsStatusDone(d.status)
+                local col = isDone and "|cff80e88f" or (d.status == "active" and "|cffffe066" or "|cffffffff")
+                local tags = {}
+                if d.status == "active" then tags[#tags + 1] = "|cffffe066[Im Log]|r" end
+                if d.missingPre and not isDone then tags[#tags + 1] = "|cffff9933[Vorquest]|r" end
+                if q.starterItemId then tags[#tags + 1] = "|cffffd100[Drop]|r" end
+                if q.isSecret then tags[#tags + 1] = "|cffe080ff[Geheim]|r" end
+                local suffix = (#tags > 0) and (" " .. table.concat(tags, " ")) or ""
+
+                r.left:SetText(string.format("%s |cff999999[%d]|r %s%s|r%s",
+                    statusIcon(d.status), q.level or 0, col, q.name, suffix))
+                r.right:SetText("|cff9ecbff" .. (d.startText or "-") .. "|r")
+            end
+        end
+    end
+end
+
+local function refreshDungeonsWindow()
+    if not dungeonsFrame or not dungeonsFrame:IsShown() or not DinoQuestfortschrittDB then return end
+    if not ns.scannerReady then
+        if dungCountText then dungCountText:SetText("Questie-Datenbank lädt...") end
+        return
+    end
+
+    -- Aktives Questlog frisch abgleichen, damit [Im Log] immer 1:1 mit Questie übereinstimmt
+    ns.ScanActiveQuestLog()
+
+    local db = DinoQuestfortschrittDB
+    local vf = ns.GetViewFaction()
+    local dFilter = db.ui.dungeonFilter or "missing"
+    local qNorm   = ns.norm(dungSearchTxt)
+    local comp    = ns.GetCompletionTable(vf)
+
+    for k, b in pairs(dungFilterBtns) do
+        if k == dFilter then b:LockHighlight() else b:UnlockHighlight() end
+    end
+
+    wipe(dungRowsData)
+    local totalAll, doneAll, activeAll, shownQuests = 0, 0, 0, 0
+
+    for _, dRec in ipairs(ns.dungeons) do
+        local dTotal, dDone, dActive = 0, 0, 0
+        local matching = {}
+
+        for _, q in ipairs(dRec.quests) do
+            if ns.IsQuestIncludedForFaction(q, vf) then
+                local st = ns.GetQuestStatus(q, vf, comp)
+                local isDone = ns.IsStatusDone(st)
+                local isAct  = (st == "active")
+                dTotal = dTotal + 1
+                totalAll = totalAll + 1
+                if isDone then
+                    dDone = dDone + 1
+                    doneAll = doneAll + 1
+                end
+                if isAct then
+                    dActive = dActive + 1
+                    activeAll = activeAll + 1
+                end
+
+                if (dFilter == "all")
+                    or (dFilter == "missing" and not isDone)
+                    or (dFilter == "active" and isAct)
+                    or (dFilter == "completed" and isDone)
+                then
+                    local sInfo = ns.GetQuestStartMapInfo and ns.GetQuestStartMapInfo(q, vf) or nil
+                    local sTxt  = (sInfo and sInfo.summaryText) or ns.GetQuestStarterText(q)
+                    local matchSearch = (qNorm == "")
+                        or dRec.normName:find(qNorm, 1, true)
+                        or q.normName:find(qNorm, 1, true)
+                        or tostring(q.id) == qNorm
+                        or (sTxt ~= "" and ns.norm(sTxt):find(qNorm, 1, true))
+
+                    if matchSearch then
+                        local missPre = (not isDone and ns.GetFirstMissingPreQuest) and ns.GetFirstMissingPreQuest(q, vf, comp) or nil
+                        matching[#matching + 1] = {
+                            kind        = "quest",
+                            quest       = q,
+                            dungeonId   = dRec.id,
+                            dungeonName = dRec.name,
+                            status      = st,
+                            startInfo   = sInfo,
+                            startText   = sTxt,
+                            missingPre  = missPre,
+                        }
+                    end
+                end
+            end
+        end
+
+        if #matching > 0 then
+            local isCollapsed = (qNorm == "") and dungCollapsed[dRec.id] and true or false
+            dungRowsData[#dungRowsData + 1] = {
+                kind        = "header",
+                dungeonId   = dRec.id,
+                name        = dRec.name,
+                minLevel    = dRec.minLevel,
+                maxLevel    = dRec.maxLevel,
+                done        = dDone,
+                total       = dTotal,
+                activeCount = dActive,
+                collapsed   = isCollapsed,
+            }
+            if not isCollapsed then
+                for i = 1, #matching do
+                    dungRowsData[#dungRowsData + 1] = matching[i]
+                    shownQuests = shownQuests + 1
+                end
+            else
+                shownQuests = shownQuests + #matching
+            end
+        end
+    end
+
+    if dungCountText then
+        dungCountText:SetText(string.format(
+            "%s · %d / %d Dungeon-Quests erledigt (%d im Log) · Klick auf eine Quest zeigt den Start auf der Karte",
+            ns.GetFactionLabel(vf), doneAll, totalAll, activeAll
+        ))
+    end
+    updateDungeonRows()
+end
+
+local function buildDungeonsWindow()
+    if dungeonsFrame then return end
+
+    dungeonsFrame = CreateFrame("Frame", "DinoQuestfortschrittDungeonsFrame", UIParent, BACKDROP)
+    dungeonsFrame:SetSize(DUNG_W, DUNG_H)
+    dungeonsFrame:SetPoint("RIGHT", UIParent, "RIGHT", -24, 0)
+    dungeonsFrame:SetFrameStrata("FULLSCREEN_DIALOG")
+    dungeonsFrame:EnableMouse(true)
+    dungeonsFrame:SetMovable(true)
+    dungeonsFrame:SetClampedToScreen(true)
+    dungeonsFrame:RegisterForDrag("LeftButton")
+    dungeonsFrame:SetScript("OnDragStart", dungeonsFrame.StartMoving)
+    dungeonsFrame:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        self.userMoved = true
+    end)
+    dungeonsFrame:SetScript("OnShow", refreshDungeonsWindow)
+    setDialogBackdrop(dungeonsFrame)
+    tinsert(UISpecialFrames, "DinoQuestfortschrittDungeonsFrame")
+
+    local closeBtn = CreateFrame("Button", nil, dungeonsFrame, "UIPanelCloseButton")
+    closeBtn:SetPoint("TOPRIGHT", -5, -5)
+
+    local hdr = dungeonsFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    hdr:SetPoint("TOPLEFT", 18, -16)
+    hdr:SetText(ns.ICON_DUNGEON .. " Dungeon-Quests & Startpunkte (WoW Forever)")
+
+    local function setDgF(mode)
+        DinoQuestfortschrittDB.ui.dungeonFilter = mode
+        resetScroll(dungScroll)
+        refreshDungeonsWindow()
+    end
+
+    local bMiss = makeBtn(dungeonsFrame, "Offen " .. ns.CROSS_SMALL, 76, 21)
+    bMiss:SetPoint("TOPLEFT", 16, -44)
+    bMiss:SetScript("OnClick", function() setDgF("missing") end)
+
+    local bAct = makeBtn(dungeonsFrame, "Im Log " .. ns.ACTIVE_ICON, 80, 21)
+    bAct:SetPoint("LEFT", bMiss, "RIGHT", 4, 0)
+    bAct:SetScript("OnClick", function() setDgF("active") end)
+
+    local bAll = makeBtn(dungeonsFrame, "Alle", 54, 21)
+    bAll:SetPoint("LEFT", bAct, "RIGHT", 4, 0)
+    bAll:SetScript("OnClick", function() setDgF("all") end)
+
+    local bDone = makeBtn(dungeonsFrame, "Erledigt " .. ns.CHECK_SMALL, 86, 21)
+    bDone:SetPoint("LEFT", bAll, "RIGHT", 4, 0)
+    bDone:SetScript("OnClick", function() setDgF("completed") end)
+
+    dungFilterBtns.missing, dungFilterBtns.active, dungFilterBtns.all, dungFilterBtns.completed = bMiss, bAct, bAll, bDone
+
+    local bFold = makeBtn(dungeonsFrame, "[-/+]", 46, 21)
+    bFold:SetPoint("LEFT", bDone, "RIGHT", 6, 0)
+    bFold:SetScript("OnClick", function()
+        local anyOpen = false
+        for _, dRec in ipairs(ns.dungeons) do
+            if not dungCollapsed[dRec.id] then
+                anyOpen = true
+                break
+            end
+        end
+        for _, dRec in ipairs(ns.dungeons) do
+            dungCollapsed[dRec.id] = anyOpen or nil
+        end
+        resetScroll(dungScroll)
+        refreshDungeonsWindow()
+    end)
+    bFold:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Alle Dungeons ein- oder ausklappen", 1, 0.82, 0)
+        GameTooltip:Show()
+    end)
+    bFold:SetScript("OnLeave", GameTooltip_Hide)
+
+    local sb = makeSearchBox(dungeonsFrame, "DinoQFDungeonSearch", 175, "Dungeon / Quest / Ort...", function(txt)
+        dungSearchTxt = txt
+        resetScroll(dungScroll)
+        refreshDungeonsWindow()
+    end)
+    sb:SetPoint("TOPRIGHT", -18, -44)
+
+    local listBox = CreateFrame("Frame", nil, dungeonsFrame, BACKDROP)
+    listBox:SetPoint("TOPLEFT", 16, -70)
+    listBox:SetPoint("BOTTOMRIGHT", -16, 34)
+    setBoxBackdrop(listBox, 0.05, 0.05, 0.07, 0.80, 0.45, 0.45, 0.45)
+
+    dungScroll = CreateFrame("ScrollFrame", "DinoQFDungeonsScroll", listBox, "FauxScrollFrameTemplate")
+    dungScroll:SetPoint("TOPLEFT", 4, -5)
+    dungScroll:SetPoint("BOTTOMRIGHT", -26, 5)
+    dungScroll:SetScript("OnVerticalScroll", function(self, offset)
+        FauxScrollFrame_OnVerticalScroll(self, offset, DUNG_ROW_H, updateDungeonRows)
+    end)
+
+    for i = 1, DUNG_NUM_ROWS do
+        local r = CreateFrame("Button", nil, listBox)
+        r:SetHeight(DUNG_ROW_H)
+        r:SetPoint("TOPLEFT", 6, -6 - (i - 1) * DUNG_ROW_H)
+        r:SetPoint("RIGHT", -28, 0)
+        r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+
+        if i % 2 == 0 then
+            local st = r:CreateTexture(nil, "BACKGROUND")
+            st:SetAllPoints()
+            st:SetColorTexture(1, 1, 1, 0.03)
+        end
+
+        r.hdrBg = r:CreateTexture(nil, "BACKGROUND", nil, 1)
+        r.hdrBg:SetAllPoints()
+        r.hdrBg:SetColorTexture(1, 0.82, 0, 0.09)
+        r.hdrBg:Hide()
+
+        r.pinBg = r:CreateTexture(nil, "BORDER")
+        r.pinBg:SetAllPoints()
+        r.pinBg:SetColorTexture(0.00, 0.78, 1.00, 0.20)
+        r.pinBg:Hide()
+
+        local hl = r:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints()
+        hl:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+        hl:SetBlendMode("ADD")
+        hl:SetAlpha(0.45)
+
+        r.right = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        r.right:SetPoint("RIGHT", -4, 0)
+        r.right:SetWidth(235)
+        r.right:SetJustifyH("RIGHT")
+        if r.right.SetWordWrap then r.right:SetWordWrap(false) end
+
+        r.left = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        r.left:SetPoint("LEFT", 14, 0)
+        r.left:SetPoint("RIGHT", r.right, "LEFT", -6, 0)
+        r.left:SetJustifyH("LEFT")
+        if r.left.SetWordWrap then r.left:SetWordWrap(false) end
+
+        r:SetScript("OnClick", function(self, btn)
+            local d = self.data
+            if not d then return end
+            if d.kind == "header" then
+                dungCollapsed[d.dungeonId] = not dungCollapsed[d.dungeonId] or nil
+                refreshDungeonsWindow()
+            elseif d.kind == "quest" and d.quest then
+                if IsModifiedClick("CHATLINK") then
+                    ns.TryInsertQuestLink(d.quest.id, d.quest.name, d.quest.level)
+                elseif btn == "RightButton" then
+                    ns.ShowUI()
+                    ns.JumpToZone(d.quest.zoneId, true)
+                else
+                    ns.ShowQuestStartOnMap(d.quest, ns.GetViewFaction(), IsControlKeyDown())
+                end
+            end
+        end)
+        r:SetScript("OnEnter", function(self)
+            if self.data and self.data.kind == "quest" then
+                showDungeonQuestTooltip(self, self.data, ns.GetViewFaction())
+            end
+        end)
+        r:SetScript("OnLeave", GameTooltip_Hide)
+
+        dungRowsUI[i] = r
+    end
+
+    dungCountText = dungeonsFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    dungCountText:SetPoint("BOTTOMLEFT", 18, 14)
+    dungCountText:SetPoint("RIGHT", -18, 0)
+    dungCountText:SetJustifyH("LEFT")
+
+    applyFontSize()
+    dungeonsFrame:Hide()
+end
+
 local function buildDropsWindow()
     if dropsFrame then return end
 
@@ -773,7 +1374,7 @@ local function buildDropsWindow()
         r:SetHeight(DROP_ROW_H)
         r:SetPoint("TOPLEFT", 8, -6 - (i - 1) * DROP_ROW_H)
         r:SetPoint("RIGHT", -28, 0)
-        r:RegisterForClicks("LeftButtonUp")
+        r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 
         if i % 2 == 0 then
             local st = r:CreateTexture(nil, "BACKGROUND")
@@ -1036,6 +1637,14 @@ function ns.RefreshUI()
         if openDropsBtn then
             openDropsBtn:SetShown(db.settings.showQuestDrops and true or false)
         end
+        if openDungeonsBtn then
+            openDungeonsBtn:ClearAllPoints()
+            if db.settings.showQuestDrops and openDropsBtn then
+                openDungeonsBtn:SetPoint("RIGHT", openDropsBtn, "LEFT", -6, 0)
+            else
+                openDungeonsBtn:SetPoint("RIGHT", openSettingsBtn, "LEFT", -6, 0)
+            end
+        end
 
         if not ns.scannerReady then
             topBar:SetMinMaxValues(0, math.max(1, ns.scanTotal))
@@ -1091,6 +1700,7 @@ function ns.RefreshUI()
         end
     end
 
+    refreshDungeonsWindow()
     refreshDropsWindow()
     refreshSettingsWindow()
 end
@@ -1227,7 +1837,7 @@ local function buildZonePanel(parent)
         r:SetHeight(QUEST_ROW_H)
         r:SetPoint("TOPLEFT", 8, -6 - (i - 1) * QUEST_ROW_H)
         r:SetPoint("RIGHT", -28, 0)
-        r:RegisterForClicks("LeftButtonUp")
+        r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 
         if i % 2 == 0 then
             local st = r:CreateTexture(nil, "BACKGROUND")
@@ -1263,9 +1873,12 @@ local function buildZonePanel(parent)
         r.left:SetJustifyH("LEFT")
         if r.left.SetWordWrap then r.left:SetWordWrap(false) end
 
-        r:SetScript("OnClick", function(self)
-            if self.data and self.data.quest and IsModifiedClick("CHATLINK") then
+        r:SetScript("OnClick", function(self, btn)
+            if not self.data or not self.data.quest then return end
+            if IsModifiedClick("CHATLINK") then
                 ns.TryInsertQuestLink(self.data.quest.id, self.data.quest.name, self.data.quest.level)
+            elseif btn == "RightButton" then
+                ns.ShowQuestStartOnMap(self.data.quest, ns.GetViewFaction(), IsControlKeyDown())
             end
         end)
         r:SetScript("OnEnter", function(self)
@@ -1404,7 +2017,7 @@ local function buildMainWindow()
         r:SetHeight(NAV_ROW_H)
         r:SetPoint("TOPLEFT", 5, -6 - (i - 1) * NAV_ROW_H)
         r:SetPoint("RIGHT", -27, 0)
-        r:RegisterForClicks("LeftButtonUp")
+        r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 
         r.catBg = r:CreateTexture(nil, "BACKGROUND")
         r.catBg:SetAllPoints()
@@ -1466,18 +2079,29 @@ local function buildMainWindow()
     rightPanels.summary = buildSummaryPanel(rightHost)
     rightPanels.zone    = buildZonePanel(rightHost)
 
-    -- Fußleiste unten mit den 2 Extra-Fenster-Buttons (Quest-Drops & Einstellungen separat!)
-    openSettingsBtn = makeBtn(frame, ns.ICON_GEAR .. " Einstellungen", 132, 22)
+    -- Fußleiste unten mit den 3 Extra-Fenster-Buttons (Dungeon-Quests, Quest-Drops & Einstellungen separat!)
+    openSettingsBtn = makeBtn(frame, ns.ICON_GEAR .. " Einstellungen", 126, 22)
     openSettingsBtn:SetPoint("BOTTOMRIGHT", -16, 14)
     openSettingsBtn:SetScript("OnClick", function() ns.ToggleSettingsWindow() end)
 
-    openDropsBtn = makeBtn(frame, ns.ICON_DROPS .. " Quest-Drops", 128, 22)
+    openDropsBtn = makeBtn(frame, ns.ICON_DROPS .. " Quest-Drops", 120, 22)
     openDropsBtn:SetPoint("RIGHT", openSettingsBtn, "LEFT", -6, 0)
     openDropsBtn:SetScript("OnClick", function() ns.ToggleDropsWindow() end)
 
+    openDungeonsBtn = makeBtn(frame, ns.ICON_DUNGEON .. " Dungeon-Quests", 136, 22)
+    openDungeonsBtn:SetPoint("RIGHT", openDropsBtn, "LEFT", -6, 0)
+    openDungeonsBtn:SetScript("OnClick", function() ns.ToggleDungeonsWindow() end)
+    openDungeonsBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Dungeon-Quests & Karten-Startpunkte", 1, 0.82, 0)
+        GameTooltip:AddLine("Öffnet das eigene Fenster mit allen Dungeon-Quests (nach Stufe geordnet). Per Klick siehst du auf der Weltkarte, wo die Quest beginnt.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    openDungeonsBtn:SetScript("OnLeave", GameTooltip_Hide)
+
     footerText = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     footerText:SetPoint("BOTTOMLEFT", 18, 20)
-    footerText:SetPoint("RIGHT", openDropsBtn, "LEFT", -10, 0)
+    footerText:SetPoint("RIGHT", openDungeonsBtn, "LEFT", -10, 0)
     footerText:SetJustifyH("LEFT")
 
     applyFontSize()
@@ -1486,7 +2110,10 @@ end
 
 -- ------------------------------------------------------------------ Öffentliche Fenster-Funktionen
 function ns.IsUIShown()
-    return (frame and frame:IsShown()) or (dropsFrame and dropsFrame:IsShown()) or (settingsFrame and settingsFrame:IsShown())
+    return (frame and frame:IsShown())
+        or (dungeonsFrame and dungeonsFrame:IsShown())
+        or (dropsFrame and dropsFrame:IsShown())
+        or (settingsFrame and settingsFrame:IsShown())
 end
 
 -- Scrollt die linke Gebietsliste automatisch so, dass `zoneId` sichtbar und markiert in der Mitte steht
@@ -1544,6 +2171,24 @@ function ns.OpenCurrentZone()
     end
 end
 
+function ns.ToggleDungeonsWindow()
+    if not DinoQuestfortschrittDB then return end
+    if not dungeonsFrame then buildDungeonsWindow() end
+    if dungeonsFrame:IsShown() then
+        dungeonsFrame:Hide()
+    else
+        dungeonsFrame:Show()
+        refreshDungeonsWindow()
+    end
+end
+
+function ns.ShowDungeonsWindow()
+    if not DinoQuestfortschrittDB then return end
+    if not dungeonsFrame then buildDungeonsWindow() end
+    dungeonsFrame:Show()
+    refreshDungeonsWindow()
+end
+
 function ns.ToggleDropsWindow()
     if not DinoQuestfortschrittDB then return end
     if not dropsFrame then buildDropsWindow() end
@@ -1583,7 +2228,10 @@ end
 
 function ns.ToggleUI(target)
     if not DinoQuestfortschrittDB then return end
-    if target == "drops" then
+    if target == "dungeons" then
+        ns.ShowDungeonsWindow()
+        return
+    elseif target == "drops" then
         ns.ShowDropsWindow()
         return
     elseif target == "settings" then
@@ -1604,7 +2252,10 @@ end
 
 function ns.ShowUI(target)
     if not DinoQuestfortschrittDB then return end
-    if target == "drops" then
+    if target == "dungeons" then
+        ns.ShowDungeonsWindow()
+        return
+    elseif target == "drops" then
         ns.ShowDropsWindow()
         return
     elseif target == "settings" then

@@ -30,6 +30,7 @@ Dieses Addon benötigt **Questie** (Ordnername: `Questie` / `QuestieDB`).
 
 - **Gesamtfortschritt (Allianz & Horde getrennt):** Zeigt deinen gesamten Quest-Fortschritt in Prozent für deine Fraktion (angepasst an dein gespieltes Volk).
 - **100%-Gebiets-Check:** Übersicht aller Kontinente, Zonen und Dungeons in WoW Forever – inklusive Anzeige, ob die **100%** erreicht sind und welche Quests noch offen sind.
+- **Dungeon-Quests & Karten-Startpunkte:** Eigenes Fenster mit allen Dungeon-Quests (nach Stufe geordnet & live mit Questie abgeglichen) – ein Klick öffnet die Weltkarte und markiert genau, wo die Quest beginnt.
 - **Quest-Drops:** Eigenes Fenster für Quest-Starter-Drops und Sammelgegenstände mit Gegnern, Fundorten und Dropchancen.
 - **Einstellungen:** PvP-Quests optional ausblendbar, Quest-Drops ein-/ausschaltbar und 3 wählbare Schriftgrößen.
 
@@ -37,6 +38,6 @@ Dieses Addon benötigt **Questie** (Ordnername: `Questie` / `QuestieDB`).
 
 ## 🎮 Öffnen im Spiel
 
-- **Minimap-Button:** Linksklick öffnet das Hauptfenster, Rechtsklick springt zum aktuellen Gebiet, Shift+Klick öffnet die Quest-Drops.
+- **Minimap-Button:** Linksklick öffnet das Hauptfenster, Rechtsklick springt zum aktuellen Gebiet, Strg+Klick öffnet die Dungeon-Quests, Shift+Klick öffnet die Quest-Drops.
 - **Questlog:** Direkt-Button **`Fortschritt`** oben am Questlog.
-- **Chat-Befehle:** `/dqf` (sowie `/dqf drops` und `/dqf settings`).
+- **Chat-Befehle:** `/dqf` (sowie `/dqf dungeons`, `/dqf drops` und `/dqf settings`).

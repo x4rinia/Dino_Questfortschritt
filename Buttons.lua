@@ -67,6 +67,7 @@ local function showMinimapTooltip(owner)
     GameTooltip:AddLine(" ")
     GameTooltip:AddDoubleLine("Linksklick", "Erfolgsfenster öffnen / schließen", 1, 0.82, 0, 1, 1, 1)
     GameTooltip:AddDoubleLine("Rechtsklick", "Aktuelles Gebiet prüfen", 1, 0.82, 0, 1, 1, 1)
+    GameTooltip:AddDoubleLine("Strg + Klick", "Dungeon-Quests öffnen", 1, 0.82, 0, 1, 1, 1)
     GameTooltip:AddDoubleLine("Shift + Klick", "Quest-Drops öffnen", 1, 0.82, 0, 1, 1, 1)
     GameTooltip:Show()
 end
@@ -127,7 +128,9 @@ function ns.SetupMinimapButton()
     b:SetScript("OnMouseUp", function(self) self.icon:SetPoint("CENTER", 0, 0) end)
     b:SetScript("OnClick", function(self, button)
         if self.dragging then return end
-        if IsShiftKeyDown() and DinoQuestfortschrittDB and DinoQuestfortschrittDB.settings.showQuestDrops then
+        if IsControlKeyDown() then
+            ns.ShowUI("dungeons")
+        elseif IsShiftKeyDown() and DinoQuestfortschrittDB and DinoQuestfortschrittDB.settings.showQuestDrops then
             ns.ShowUI("drops")
         elseif button == "RightButton" then
             if ns.OpenCurrentZone then ns.OpenCurrentZone() else ns.ShowUI("zone") end
@@ -302,7 +305,9 @@ SLASH_DINOQUESTFORTSCHRITT3 = "/questfortschritt"
 
 SlashCmdList["DINOQUESTFORTSCHRITT"] = function(msg)
     local cmd = ns.norm(msg or "")
-    if cmd == "drops" or cmd == "drop" then
+    if cmd == "dungeons" or cmd == "dungeon" or cmd == "ini" or cmd == "inis" then
+        ns.ShowUI("dungeons")
+    elseif cmd == "drops" or cmd == "drop" then
         if DinoQuestfortschrittDB then DinoQuestfortschrittDB.settings.showQuestDrops = true end
         ns.ShowUI("drops")
     elseif cmd == "gebiete" or cmd == "zone" or cmd == "zones" then
