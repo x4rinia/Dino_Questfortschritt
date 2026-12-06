@@ -176,6 +176,22 @@ local RAID_ZONE_IDS = {
     [3456] = true, -- Naxxramas
 }
 
+-- Hauptstädte & reine Hauptstadt-Instanzen (für strikte Fraktions-Trennung bei Dungeons & Drops!)
+local ALLIANCE_CAPITAL_ZONES = {
+    [1519]  = true, -- Sturmwind
+    [1537]  = true, -- Eisenschmiede
+    [1657]  = true, -- Darnassus
+    [717]   = true, -- Das Verlies (in Sturmwind)
+    [16919] = true, -- Die Halle der Thane (in Eisenschmiede)
+}
+
+local HORDE_CAPITAL_ZONES = {
+    [1497] = true, -- Unterstadt
+    [1637] = true, -- Orgrimmar
+    [1638] = true, -- Donnerfels
+    [2437] = true, -- Flammenschlund (in Orgrimmar)
+}
+
 -- Fraktions-Kerngebiete (Allianz- vs. Horde-Territorium) für farbliche Gegenfraktions-Markierung
 local ZONE_TERRITORY = {
     -- Allianz-Gebiete
@@ -527,7 +543,7 @@ function ns.GetPlayerZoneId()
     return nil
 end
 
-local function classifyQuestFaction(requiredRaces, startedBy, finishedBy)
+local function classifyQuestFaction(requiredRaces, startedBy, finishedBy, zoneId)
     if requiredRaces and requiredRaces > 0 then
         local hasA, hasH = false, false
         for i = 1, #ALLIANCE_RACE_BITS do
@@ -553,6 +569,13 @@ local function classifyQuestFaction(requiredRaces, startedBy, finishedBy)
         if hasA and hasH then return "Both" end
     end
 
+    -- Reine Hauptstadt-Instanzen sind nur für die jeweilige Fraktion annehmbar/betretbar
+    if zoneId == 717 or zoneId == 16919 then
+        return "Alliance"
+    elseif zoneId == 2437 then
+        return "Horde"
+    end
+
     if QuestieDB and QuestieDB.QueryNPCSingle then
         for _, group in ipairs({ startedBy, finishedBy }) do
             local npcs = type(group) == "table" and group[1]
@@ -565,10 +588,43 @@ local function classifyQuestFaction(requiredRaces, startedBy, finishedBy)
                         if f:find("H", 1, true) then seenH = true end
                     end
                 end
-                if seenA or seenH then
-                    if seenA and not seenH then return "Alliance" end
-                    if seenH and not seenA then return "Horde" end
-                    return "Both"
+                if seenA and not seenH then return "Alliance" end
+                if seenH and not seenA then return "Horde" end
+            end
+        end
+
+        -- Wichtig (z. B. Darnassus-Quest "Auf der Suche nach Thaelrid" #1198 mit Argentumdämmerungs-NPC 'AH'):
+        -- Liegen ALLE Queststarter ODER ALLE Questabgaben ausschließlich in feindlichen Hauptstädten,
+        -- kann die Gegenseite diese Quest dort nicht annehmen/abgeben!
+        for _, group in ipairs({ startedBy, finishedBy }) do
+            if type(group) == "table" then
+                local totalSpawns, alliCap, hordeCap = 0, 0, 0
+                if type(group[1]) == "table" then
+                    for i = 1, #group[1] do
+                        local nz = getNpcZoneCached(group[1][i])
+                        if nz and nz ~= 0 then
+                            totalSpawns = totalSpawns + 1
+                            if ALLIANCE_CAPITAL_ZONES[nz] then alliCap = alliCap + 1 end
+                            if HORDE_CAPITAL_ZONES[nz] then hordeCap = hordeCap + 1 end
+                        end
+                    end
+                end
+                if type(group[2]) == "table" then
+                    for i = 1, #group[2] do
+                        local oz = ns.GetObjectPrimarySpawn(group[2][i])
+                        if oz and oz ~= 0 then
+                            totalSpawns = totalSpawns + 1
+                            if ALLIANCE_CAPITAL_ZONES[oz] then alliCap = alliCap + 1 end
+                            if HORDE_CAPITAL_ZONES[oz] then hordeCap = hordeCap + 1 end
+                        end
+                    end
+                end
+                if totalSpawns > 0 then
+                    if alliCap == totalSpawns and hordeCap == 0 then
+                        return "Alliance"
+                    elseif hordeCap == totalSpawns and alliCap == 0 then
+                        return "Horde"
+                    end
                 end
             end
         end
@@ -915,13 +971,14 @@ function ns.StartScanner()
                                 local objectives  = QueryQuest(qid, "objectives")
                                 local exclusiveTo = QueryQuest(qid, "exclusiveTo")
                                 local breadcrumb  = QueryQuest(qid, "breadcrumbForQuestId")
+                                local nextInChain = QueryQuest(qid, "nextQuestInChain")
                                 local preSingle   = QueryQuest(qid, "preQuestSingle")
                                 local preGroup    = QueryQuest(qid, "preQuestGroup")
                                 local reqMinRep   = QueryQuest(qid, "requiredMinRep")
                                 local reqMaxRep   = QueryQuest(qid, "requiredMaxRep")
                                 local repReward   = QueryQuest(qid, "reputationReward")
 
-                                local faction = classifyQuestFaction(reqRaces, startedBy, finishedBy)
+                                local faction = classifyQuestFaction(reqRaces, startedBy, finishedBy, zoneId)
                                 local zMeta   = resolveZoneMeta(zoneId)
                                 local centaurClan, isBloodsail = classifyFactionRivalry(reqMinRep, reqMaxRep, repReward)
                                 local isHoliday = isEventQuest or HOLIDAY_SORT_IDS[zoneId] or HOLIDAY_SORT_IDS[zoneOrSort] or false
@@ -986,6 +1043,7 @@ function ns.StartScanner()
                                     starterItemId  = starterItemIds and starterItemIds[1] or nil,
                                     exclusiveTo    = exclusiveTo,
                                     breadcrumbFor  = (breadcrumb and breadcrumb > 0) and breadcrumb or nil,
+                                    nextInChain    = (nextInChain and nextInChain > 0) and nextInChain or nil,
                                     preSingle      = preSingle,
                                     preGroup       = preGroup,
                                 }
@@ -1039,8 +1097,21 @@ function ns.StartScanner()
 end
 
 function ns.FinalizeScan()
-    -- Folgequests von reinen Fraktions-/Rassen-/Klassenketten erben deren Voraussetzung
-    for pass = 1, 3 do
+    -- Folge-Referenzen sammeln (damit Vorquests, die ausschließlich in eine reine Allianz-/Horde-Folgequest münden, korrekt getrennt werden)
+    local childQuestsByPre = {}
+    for _, q in ipairs(ns.questList) do
+        local preList = q.preSingle or q.preGroup
+        if type(preList) == "table" then
+            for i = 1, #preList do
+                local pid = math.abs(preList[i])
+                if not childQuestsByPre[pid] then childQuestsByPre[pid] = {} end
+                childQuestsByPre[pid][#childQuestsByPre[pid] + 1] = q
+            end
+        end
+    end
+
+    -- Folgequests & Vorquests von reinen Fraktions-/Rassen-/Klassenketten erben deren Voraussetzung
+    for pass = 1, 4 do
         local changed = false
         for _, q in ipairs(ns.questList) do
             local preList = q.preSingle or q.preGroup
@@ -1082,6 +1153,27 @@ function ns.FinalizeScan()
                             changed = true
                         elseif allH and not allA then
                             q.faction = "Horde"
+                            changed = true
+                        end
+                    end
+                end
+                -- Wenn eine Quest per nextInChain / breadcrumbFor direkt in eine reine Fraktionsquest führt (ohne Gegenstück für die andere Fraktion)
+                if q.faction == "Both" then
+                    local targetId = q.breadcrumbFor or q.nextInChain
+                    local nq = targetId and ns.quests[targetId]
+                    if nq and (nq.faction == "Alliance" or nq.faction == "Horde") then
+                        local children = childQuestsByPre[q.id]
+                        local hasOtherFactionChild = false
+                        if children then
+                            for i = 1, #children do
+                                if children[i].faction ~= nq.faction then
+                                    hasOtherFactionChild = true
+                                    break
+                                end
+                            end
+                        end
+                        if not hasOtherFactionChild then
+                            q.faction = nq.faction
                             changed = true
                         end
                     end
@@ -1239,6 +1331,37 @@ function ns.IsQuestIncludedForFaction(q, faction)
         end
     end
 
+    return true
+end
+
+-- Prüft für Quest-Drops zusätzlich zur Quest-Fraktion, ob die Drop-/Händler-Quellen überhaupt für die gewählte Fraktion erreichbar sind
+function ns.IsDropIncludedForFaction(dRec, faction)
+    if not dRec or not dRec.quest then return false end
+    faction = faction or ns.GetViewFaction()
+    if not ns.IsQuestIncludedForFaction(dRec.quest, faction) then
+        return false
+    end
+    local enemyCapitals = (faction == "Horde") and ALLIANCE_CAPITAL_ZONES
+        or ((faction == "Alliance") and HORDE_CAPITAL_ZONES or nil)
+    if not enemyCapitals then return true end
+
+    -- Falls der Gegenstand ausschließlich von NPCs in feindlichen Hauptstädten stammt (und weder Objekt- noch Container-Drop hat)
+    if not dRec.objectDrops and not dRec.itemDrops then
+        local srcList = dRec.npcDrops or dRec.vendors
+        if type(srcList) == "table" and #srcList > 0 then
+            local anyReachable = false
+            for i = 1, math.min(#srcList, 25) do
+                local nz = getNpcZoneCached(srcList[i])
+                if not nz or nz == 0 or not enemyCapitals[nz] then
+                    anyReachable = true
+                    break
+                end
+            end
+            if not anyReachable then
+                return false
+            end
+        end
+    end
     return true
 end
 
@@ -1521,7 +1644,10 @@ function ns.GetQuestStartMapInfo(q, faction)
         for pass = 1, 2 do
             for i = 1, #sb[1] do
                 local nid = sb[1][i]
-                if pass == 2 or isNpcFriendly(nid, faction) then
+                local nz = getNpcZoneCached(nid)
+                local inEnemyCap = (faction == "Horde" and nz and ALLIANCE_CAPITAL_ZONES[nz])
+                    or (faction == "Alliance" and nz and HORDE_CAPITAL_ZONES[nz])
+                if (not inEnemyCap) and (pass == 2 or isNpcFriendly(nid, faction)) then
                     local nName = ns.GetNpcName(nid) or ("NPC #" .. nid)
                     local spawns = QuestieDB and QuestieDB.QueryNPCSingle and QuestieDB.QueryNPCSingle(nid, "spawns")
                     if type(spawns) == "table" then
@@ -1664,4 +1790,37 @@ function ns.GetFirstMissingPreQuest(q, faction, compTable)
         cur = nextUncompleted
     end
     return firstMissing
+end
+
+-- Sammelt alle passenden Dungeon-Quests (und ggf. die angeklickte Vorquest), die genau an diesem Kartenpunkt / Questgeber starten
+function ns.GetQuestsAtMapSpot(info, faction, primaryQuest)
+    local result = {}
+    local seen = {}
+    faction = faction or ns.GetViewFaction()
+
+    if primaryQuest then
+        seen[primaryQuest.id] = true
+        result[#result + 1] = primaryQuest
+    end
+    if not info or not info.uiMapId then
+        return result
+    end
+
+    for _, dRec in ipairs(ns.dungeons) do
+        for _, q in ipairs(dRec.quests) do
+            if not seen[q.id] and ns.IsQuestIncludedForFaction(q, faction) then
+                local qi = ns.GetQuestStartMapInfo(q, faction)
+                if qi and qi.uiMapId == info.uiMapId then
+                    local sameGiver = (info.giverName and info.giverName ~= "" and qi.giverName == info.giverName)
+                    local dx = math.abs((qi.x or -999) - (info.x or 999))
+                    local dy = math.abs((qi.y or -999) - (info.y or 999))
+                    if sameGiver or (dx <= 1.2 and dy <= 1.2) then
+                        seen[q.id] = true
+                        result[#result + 1] = q
+                    end
+                end
+            end
+        end
+    end
+    return result
 end

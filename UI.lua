@@ -689,7 +689,8 @@ local function refreshDropsWindow()
     for i = 1, #ns.drops do
         local dRec = ns.drops[i]
         local q = dRec.quest
-        if (dMode == "all" or dRec.kind == dMode) and ns.IsQuestIncludedForFaction(q, vf) then
+        local dropAllowed = ns.IsDropIncludedForFaction and ns.IsDropIncludedForFaction(dRec, vf) or ns.IsQuestIncludedForFaction(q, vf)
+        if (dMode == "all" or dRec.kind == dMode) and dropAllowed then
             local st = ns.GetQuestStatus(q, vf, comp)
             local isDone = ns.IsStatusDone(st)
             if (dFilter == "all")
@@ -709,7 +710,9 @@ local function refreshDropsWindow()
     updateDropRows()
 end
 
--- ------------------------------------------------------------------ Weltkarten-Startpin (taintfrei auf WorldMapFrame-Canvas)
+-- ------------------------------------------------------------------ Weltkarten-Startpin: Deutliches LILA "D" über allen Kartenebenen + Multi-Quest-Tooltip
+local mapPinAnchor = nil
+
 local function ensureWorldMapPin()
     if mapPin then return mapPin end
     if not WorldMapFrame then return nil end
@@ -717,71 +720,94 @@ local function ensureWorldMapPin()
         or (WorldMapFrame.ScrollContainer and WorldMapFrame.ScrollContainer.Child)
     if not canvas then return nil end
 
-    local pin = CreateFrame("Button", "DinoQuestfortschrittMapPin", canvas)
-    pin:SetSize(30, 30)
+    -- 1x1 Anker direkt auf dem Karten-Canvas (wandert exakt beim Zoomen & Verschieben mit)
+    mapPinAnchor = CreateFrame("Frame", nil, canvas)
+    mapPinAnchor:SetSize(1, 1)
+
+    -- Sichtbares LILA "D"-Symbol auf WorldMapFrame-Ebene (wird niemals von Gebietsnamen wie HIMMELSSCHAUERPLATEAU verdeckt oder verkleinert!)
+    local host = WorldMapFrame.ScrollContainer or WorldMapFrame
+    local pin = CreateFrame("Button", "DinoQuestfortschrittMapPin", host)
+    pin:SetSize(32, 32)
     pin:EnableMouse(true)
     pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 
+    -- Leuchtender lila Puls-Schein
     local glow = pin:CreateTexture(nil, "BACKGROUND")
-    glow:SetSize(44, 44)
+    glow:SetSize(50, 50)
     glow:SetPoint("CENTER")
     glow:SetTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
     glow:SetBlendMode("ADD")
-    glow:SetVertexColor(0.10, 0.90, 1.00, 0.90)
+    glow:SetVertexColor(0.82, 0.25, 1.00, 0.95)
     pin.glow = glow
 
-    local ring = pin:CreateTexture(nil, "BORDER")
-    ring:SetSize(26, 26)
-    ring:SetPoint("CENTER")
-    ring:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
-    ring:SetVertexColor(0.05, 0.12, 0.18, 0.92)
+    -- Heller lila Außenring
+    local outerRing = pin:CreateTexture(nil, "BORDER")
+    outerRing:SetSize(30, 30)
+    outerRing:SetPoint("CENTER")
+    outerRing:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+    outerRing:SetVertexColor(0.88, 0.42, 1.00, 1.00)
 
-    local ico = pin:CreateTexture(nil, "ARTWORK")
-    ico:SetSize(20, 20)
-    ico:SetPoint("CENTER", 0, 1)
-    ico:SetTexture("Interface\\GossipFrame\\AvailableQuestIcon")
-    pin.icon = ico
+    -- Kräftiger dunkellila Innenkreis
+    local innerDisc = pin:CreateTexture(nil, "ARTWORK")
+    innerDisc:SetSize(24, 24)
+    innerDisc:SetPoint("CENTER")
+    innerDisc:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+    innerDisc:SetVertexColor(0.36, 0.06, 0.58, 0.98)
 
-    local lblBox = CreateFrame("Frame", nil, pin, BACKDROP)
-    lblBox:SetHeight(20)
-    lblBox:SetPoint("BOTTOM", pin, "TOP", 0, 3)
-    setBoxBackdrop(lblBox, 0.04, 0.08, 0.12, 0.92, 0.00, 0.82, 1.00)
-    pin.lblBox = lblBox
-
-    local lbl = lblBox:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    lbl:SetPoint("CENTER", 0, 0)
-    pin.label = lbl
+    -- Deutliches weiß-lila "D" mit kräftiger Kontur in der Mitte
+    local dText = pin:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    local fFace = dText:GetFont()
+    if fFace then
+        dText:SetFont(fFace, 16, "THICKOUTLINE")
+    end
+    dText:SetPoint("CENTER", 0, 0)
+    dText:SetText("|cfff7e6ffD|r")
+    pin.dText = dText
 
     pin:SetScript("OnEnter", function(self)
         if not self.info or not self.quest then return end
-        local q = self.quest
         local inf = self.info
+        local vf  = ns.GetViewFaction()
+        local comp = ns.GetCompletionTable(vf)
+
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddDoubleLine(
-            string.format("|cff00d8ff[%d] %s|r", q.level or 0, q.name or "Quest"),
-            string.format("|cff888888#%d|r", q.id or 0)
+            "|cffd980ffDungeon-Queststart [D]|r",
+            inf.x and inf.y and string.format("|cff33ff66%s (%.1f, %.1f)|r", tostring(inf.zoneName or ""), inf.x, inf.y) or tostring(inf.zoneName or "")
         )
-        if self.forDungeonName and self.forDungeonName ~= "" then
-            GameTooltip:AddDoubleLine("Dungeon:", "|cff66bbff" .. self.forDungeonName .. "|r", 0.8, 0.8, 0.8)
-        end
-        if self.isPreQuestFor then
-            GameTooltip:AddLine("|cffffaa44Vorquest für: " .. self.isPreQuestFor .. "|r")
-        end
-        GameTooltip:AddDoubleLine("Startgebiet:", tostring(inf.zoneName or "-"), 0.8, 0.8, 0.8, 1, 1, 1)
         GameTooltip:AddDoubleLine(
-            inf.inDungeon and "Questgeber (im Dungeon):" or "Queststart:",
-            tostring(inf.giverName or "-"),
-            0.8, 0.8, 0.8, 1, 0.82, 0
+            inf.inDungeon and "Im Dungeon (Eingang hier):" or "Questgeber / Ort:",
+            "|cffffd100" .. tostring(inf.giverName or "-") .. "|r",
+            0.8, 0.8, 0.8
         )
-        if inf.x and inf.y then
+        if self.isPreQuestFor then
+            GameTooltip:AddLine("|cffffaa44Start der Vorquest-Reihe für: " .. self.isPreQuestFor .. "|r")
+        end
+
+        local spotQuests = (ns.GetQuestsAtMapSpot and ns.GetQuestsAtMapSpot(inf, vf, self.quest)) or { self.quest }
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(string.format("Quests an diesem Punkt (%d):", #spotQuests), 1, 0.82, 0)
+        for i = 1, math.min(#spotQuests, 10) do
+            local sq = spotQuests[i]
+            local st = ns.GetQuestStatus(sq, vf, comp)
+            local stLabel = (st == "completed" and (ns.GREEN .. "Erledigt|r"))
+                or (st == "alt_completed" and (ns.CYAN .. "Alternativ|r"))
+                or (st == "active" and "|cffffe066Im Log|r")
+                or (ns.RED .. "Offen|r")
+            local dLabel = (sq.catId == 9 and sq.zoneName) and (" |cff9d9d9d- " .. sq.zoneName .. "|r") or ""
+            local isPrimary = (sq.id == self.quest.id)
+            local qColor = isPrimary and "|cfff0b3ff" or "|cffffffff"
             GameTooltip:AddDoubleLine(
-                inf.inDungeon and "Dungeon-Eingang:" or "Koordinaten:",
-                string.format("|cff33ff66%.1f, %.1f|r", inf.x, inf.y),
-                0.8, 0.8, 0.8
+                string.format("  %s |cff999999[%d]|r %s%s|r%s", statusIcon(st), sq.level or 0, qColor, sq.name or "Quest", dLabel),
+                stLabel
             )
         end
+        if #spotQuests > 10 then
+            GameTooltip:AddLine(string.format("  ... +%d weitere Quests", #spotQuests - 10), 0.7, 0.7, 0.7)
+        end
+
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine("Rechtsklick: Markierung ausblenden", 0.65, 0.85, 1)
+        GameTooltip:AddLine("Shift-Klick: Quest verlinken · Rechtsklick: Lila D ausblenden", 0.75, 0.85, 1)
         GameTooltip:Show()
     end)
     pin:SetScript("OnLeave", GameTooltip_Hide)
@@ -814,18 +840,43 @@ local function ensureWorldMapPin()
         local cw, ch = c:GetWidth(), c:GetHeight()
         if not cw or not ch or cw <= 0 or ch <= 0 then return end
 
-        if pin:GetParent() ~= c then pin:SetParent(c) end
-        pin:SetFrameStrata(c:GetFrameStrata())
-        pin:SetFrameLevel(math.min(9900, (c:GetFrameLevel() or 10) + 220))
+        if mapPinAnchor:GetParent() ~= c then mapPinAnchor:SetParent(c) end
+        mapPinAnchor:ClearAllPoints()
+        mapPinAnchor:SetPoint("CENTER", c, "TOPLEFT", (pin.x / 100) * cw, -(pin.y / 100) * ch)
+
+        -- Prüfen, ob der Punkt im sichtbaren Kartenausschnitt liegt (bei reingezoomter Karte)
+        local sc = WorldMapFrame.ScrollContainer
+        if sc and sc.GetLeft and mapPinAnchor.GetCenter then
+            local ax, ay = mapPinAnchor:GetCenter()
+            local aScale = mapPinAnchor:GetEffectiveScale() or 1
+            local sScale = sc:GetEffectiveScale() or 1
+            if ax and ay and sc:GetLeft() and sc:GetRight() and sc:GetTop() and sc:GetBottom() then
+                local px, py = (ax * aScale) / sScale, (ay * aScale) / sScale
+                if px < sc:GetLeft() or px > sc:GetRight() or py < sc:GetBottom() or py > sc:GetTop() then
+                    if pin:IsShown() then pin:Hide() end
+                    return
+                end
+            end
+        end
+
+        -- Über allen Kartentexten (wie HIMMELSSCHAUERPLATEAU), aber unter unserem Dungeon-Quests-Fenster (FULLSCREEN_DIALOG) halten!
+        local wmStrata = WorldMapFrame:GetFrameStrata() or "HIGH"
+        local pinStrata = (wmStrata == "FULLSCREEN" or wmStrata == "FULLSCREEN_DIALOG") and "FULLSCREEN" or "DIALOG"
+        local topLvl = (WorldMapFrame:GetFrameLevel() or 500) + 2800
+        if sc and sc.GetFrameLevel then
+            topLvl = math.max(topLvl, (sc:GetFrameLevel() or 500) + 2800)
+        end
+        pin:SetFrameStrata(pinStrata)
+        pin:SetFrameLevel(math.min(9900, topLvl))
         pin:ClearAllPoints()
-        pin:SetPoint("CENTER", c, "TOPLEFT", (pin.x / 100) * cw, -(pin.y / 100) * ch)
+        pin:SetPoint("CENTER", mapPinAnchor, "CENTER", 0, 0)
         if not pin:IsShown() then pin:Show() end
 
         self.elapsed = (self.elapsed or 0) + (dt or 0.016)
         local pulse = 0.5 + 0.5 * math.sin(self.elapsed * 4.5)
-        local gSize = 38 + pulse * 14
+        local gSize = 42 + pulse * 16
         pin.glow:SetSize(gSize, gSize)
-        pin.glow:SetAlpha(0.55 + pulse * 0.40)
+        pin.glow:SetAlpha(0.55 + pulse * 0.42)
     end)
 
     pin:Hide()
@@ -884,11 +935,6 @@ function ns.ShowQuestStartOnMap(q, faction, preferMissingPreQuest)
         pin.forDungeonName = (q.catId == 9) and q.zoneName or nil
         pin.isPreQuestFor  = isPreFor
         pin.active         = true
-
-        local tagTxt = string.format("|cff00d8ff[%d]|r |cffffffff%s|r |cff88ff99(%.1f, %.1f)|r",
-            targetQ.level or 0, targetQ.name or "Quest", pin.x, pin.y)
-        pin.label:SetText(tagTxt)
-        pin.lblBox:SetWidth(math.max(90, (pin.label:GetStringWidth() or 120) + 16))
         pin:Show()
     end
 
