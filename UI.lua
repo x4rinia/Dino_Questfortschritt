@@ -710,7 +710,7 @@ local function refreshDropsWindow()
     updateDropRows()
 end
 
--- ------------------------------------------------------------------ Weltkarten-Startpin: Deutliches LILA "D" über allen Kartenebenen + Multi-Quest-Tooltip
+-- ------------------------------------------------------------------ Weltkarten-Startpin: Deutliches LILA "S" über allen Kartenebenen + Multi-Quest-Tooltip
 local mapPinAnchor = nil
 
 local function ensureWorldMapPin()
@@ -724,7 +724,7 @@ local function ensureWorldMapPin()
     mapPinAnchor = CreateFrame("Frame", nil, canvas)
     mapPinAnchor:SetSize(1, 1)
 
-    -- Sichtbares LILA "D"-Symbol auf WorldMapFrame-Ebene (wird niemals von Gebietsnamen wie HIMMELSSCHAUERPLATEAU verdeckt oder verkleinert!)
+    -- Sichtbares LILA "S"-Symbol auf WorldMapFrame-Ebene (wird niemals von Gebietsnamen wie HIMMELSSCHAUERPLATEAU verdeckt oder verkleinert!)
     local host = WorldMapFrame.ScrollContainer or WorldMapFrame
     local pin = CreateFrame("Button", "DinoQuestfortschrittMapPin", host)
     pin:SetSize(32, 32)
@@ -754,14 +754,14 @@ local function ensureWorldMapPin()
     innerDisc:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
     innerDisc:SetVertexColor(0.36, 0.06, 0.58, 0.98)
 
-    -- Deutliches weiß-lila "D" mit kräftiger Kontur in der Mitte
+    -- Deutliches weiß-lila "S" mit kräftiger Kontur in der Mitte
     local dText = pin:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     local fFace = dText:GetFont()
     if fFace then
         dText:SetFont(fFace, 16, "THICKOUTLINE")
     end
     dText:SetPoint("CENTER", 0, 0)
-    dText:SetText("|cfff7e6ffD|r")
+    dText:SetText("|cfff7e6ffS|r")
     pin.dText = dText
 
     pin:SetScript("OnEnter", function(self)
@@ -772,7 +772,7 @@ local function ensureWorldMapPin()
 
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddDoubleLine(
-            "|cffd980ffDungeon-Queststart [D]|r",
+            "|cffd980ffDungeon-Queststart [S]|r",
             inf.x and inf.y and string.format("|cff33ff66%s (%.1f, %.1f)|r", tostring(inf.zoneName or ""), inf.x, inf.y) or tostring(inf.zoneName or "")
         )
         GameTooltip:AddDoubleLine(
@@ -807,7 +807,7 @@ local function ensureWorldMapPin()
         end
 
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine("Shift-Klick: Quest verlinken · Rechtsklick: Lila D ausblenden", 0.75, 0.85, 1)
+        GameTooltip:AddLine("Shift-Klick: Quest verlinken · Rechtsklick: Lila S ausblenden", 0.75, 0.85, 1)
         GameTooltip:Show()
     end)
     pin:SetScript("OnLeave", GameTooltip_Hide)
