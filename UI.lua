@@ -16,15 +16,20 @@ local fontButtons = {}
 
 -- Hauptfenster-Elemente
 local navScroll, navRowsUI       = nil, {}
+local navSortBtns                = {}
 local rightPanels                = {} -- .summary, .zone
 local navItems                   = {}
 local expandedCats               = { [1] = true, [2] = true, [8] = true }
 local questRowsData              = {}
 local questSearchTxt             = ""
+local globalSearchTxt            = ""
+local globalRowsData             = {}
+local globalBox, globalScroll, globalRowsUI = nil, nil, {}
 local sumHeroIcon, sumHeroTitle, sumHeroSub, sumBars = nil, nil, nil, {}
 local zoneAchFrame, zoneAchIcon, zoneAchTitle, zoneAchSub, zoneAchPct
 local questScroll, questRowsUI   = nil, {}
 local questFilterBtns            = {}
+local levelFilterBtn             = nil
 
 -- Extra-Fenster: Quest-Drops
 local dropScroll, dropRowsUI     = nil, {}
@@ -48,10 +53,11 @@ local settingsChecks    = {}
 local factionChoiceBtns = {}
 local charInfoText
 
-local NAV_ROW_H, NAV_NUM_ROWS     = 22, 17
-local QUEST_ROW_H, QUEST_NUM_ROWS = 22, 12
-local DROP_ROW_H, DROP_NUM_ROWS   = 24, 14
-local DUNG_ROW_H, DUNG_NUM_ROWS   = 22, 16
+local NAV_ROW_H, NAV_NUM_ROWS       = 22, 16
+local QUEST_ROW_H, QUEST_NUM_ROWS   = 22, 12
+local GLOBAL_ROW_H, GLOBAL_NUM_ROWS = 22, 13
+local DROP_ROW_H, DROP_NUM_ROWS     = 24, 14
+local DUNG_ROW_H, DUNG_NUM_ROWS     = 22, 16
 
 -- ------------------------------------------------------------------ Basis-Helfer
 local function setDialogBackdrop(f)
@@ -62,7 +68,19 @@ local function setDialogBackdrop(f)
         tile = true, tileSize = 32, edgeSize = 28,
         insets = { left = 8, right = 8, top = 8, bottom = 8 },
     })
-    f:SetBackdropColor(0.06, 0.07, 0.09, 0.96)
+    f:SetBackdropColor(0.05, 0.06, 0.09, 0.97)
+    if f.SetBackdropBorderColor then
+        f:SetBackdropBorderColor(0.82, 0.74, 0.54, 1)
+    end
+end
+
+local function addBarSheen(bar)
+    local sheen = bar:CreateTexture(nil, "OVERLAY")
+    sheen:SetPoint("TOPLEFT", 0, 0)
+    sheen:SetPoint("TOPRIGHT", 0, 0)
+    sheen:SetHeight(math.max(4, (bar:GetHeight() or 16) * 0.48))
+    sheen:SetColorTexture(1, 1, 1, 0.14)
+    return sheen
 end
 
 local function setBoxBackdrop(f, bgR, bgG, bgB, bgA, brR, brG, brB)
@@ -165,6 +183,10 @@ local function applyFontSize()
         if r.left then r.left:SetFont(face, sz, flags) end
         if r.right then r.right:SetFont(face, math.max(9, sz - 1), flags) end
     end
+    for _, r in ipairs(globalRowsUI) do
+        if r.left then r.left:SetFont(face, sz, flags) end
+        if r.right then r.right:SetFont(face, math.max(9, sz - 1), flags) end
+    end
     for _, r in ipairs(dropRowsUI) do
         if r.left then r.left:SetFont(face, sz, flags) end
         if r.right then r.right:SetFont(face, math.max(9, sz - 1), flags) end
@@ -211,6 +233,30 @@ local function questTagSuffix(q, faction)
 end
 
 -- ------------------------------------------------------------------ Tooltips (ohne Unicode-Sonderzeichen!)
+local function addRepRewardToTooltip(q)
+    if not q or type(q.repReward) ~= "table" or #q.repReward == 0 then return end
+    local lines = {}
+    for i = 1, #q.repReward do
+        local pair = q.repReward[i]
+        if type(pair) == "table" and pair[1] and pair[2] and pair[2] ~= 0 then
+            local fName = ns.GetFactionNameSafe and ns.GetFactionNameSafe(pair[1]) or ("Fraktion #" .. tostring(pair[1]))
+            local amt = pair[2]
+            if amt > 0 then
+                lines[#lines + 1] = string.format("  |cff33ff66+%d|r %s", amt, fName)
+            else
+                lines[#lines + 1] = string.format("  |cffff5555%d|r %s", amt, fName)
+            end
+        end
+    end
+    if #lines > 0 then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Ruf-Belohnung:", 1, 0.82, 0)
+        for i = 1, math.min(#lines, 6) do
+            GameTooltip:AddLine(lines[i], 0.92, 0.92, 0.92)
+        end
+    end
+end
+
 local function showQuestTooltip(owner, q, faction)
     if not q then return end
     local comp = ns.GetCompletionTable(faction)
@@ -247,6 +293,8 @@ local function showQuestTooltip(owner, q, faction)
         GameTooltip:AddDoubleLine("Piraten-Fraktion:", "|cffff7755Blutsegelbukaniere|r (senkt Beutebucht-Ruf)", 0.8, 0.8, 0.8)
     end
 
+    addRepRewardToTooltip(q)
+
     local starter = ns.GetQuestStarterText(q)
     if starter ~= "" then
         GameTooltip:AddLine(" ")
@@ -265,20 +313,35 @@ local function showQuestTooltip(owner, q, faction)
         end
     end
 
-    local pre = q.preSingle or q.preGroup
-    if type(pre) == "table" and #pre > 0 then
+    local missingPre = (not ns.IsStatusDone(st) and ns.GetFirstMissingPreQuest) and ns.GetFirstMissingPreQuest(q, faction, comp) or nil
+    if missingPre then
+        local pInfo = ns.GetQuestStartMapInfo and ns.GetQuestStartMapInfo(missingPre, faction)
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine("Benötigte Vorquest:", 1, 0.82, 0)
-        for i = 1, math.min(#pre, 4) do
-            local pid = math.abs(pre[i])
-            local pq = ns.quests[pid]
-            local mark = comp[pid] and ns.CHECK_SMALL or ns.CROSS_SMALL
-            GameTooltip:AddLine(string.format("  %s %s (#%d)", mark, pq and pq.name or ("Quest #" .. pid), pid), 0.85, 0.85, 0.85)
+        GameTooltip:AddLine("|cffff9933Offene Vorquest (Start der Reihe):|r", 1, 0.82, 0)
+        GameTooltip:AddLine(string.format("  %s [%d] %s (#%d)",
+            ns.CROSS_SMALL, missingPre.level or 0, missingPre.name or "?", missingPre.id), 1, 0.85, 0.65)
+        if pInfo and pInfo.summaryText then
+            GameTooltip:AddLine("  Startet in: |cff88ddff" .. pInfo.summaryText .. "|r", 0.85, 0.9, 1, true)
+        end
+    else
+        local pre = q.preSingle or q.preGroup
+        if type(pre) == "table" and #pre > 0 then
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine("Benötigte Vorquest:", 1, 0.82, 0)
+            for i = 1, math.min(#pre, 4) do
+                local pid = math.abs(pre[i])
+                local pq = ns.quests[pid]
+                local mark = comp[pid] and ns.CHECK_SMALL or ns.CROSS_SMALL
+                GameTooltip:AddLine(string.format("  %s %s (#%d)", mark, pq and pq.name or ("Quest #" .. pid), pid), 0.85, 0.85, 0.85)
+            end
         end
     end
 
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine("Linksklick: Queststart auf der Karte zeigen", 0.40, 0.95, 1)
+    if missingPre then
+        GameTooltip:AddLine("Strg + Linksklick: Erste offene Vorquest auf der Karte zeigen", 1, 0.75, 0.35)
+    end
     if st ~= "completed" then
         GameTooltip:AddLine(
             st == "manual_completed" and "Rechtsklick: Manuelles Häkchen entfernen" or "Rechtsklick: Quest manuell abhaken",
@@ -341,6 +404,11 @@ local function buildNavItems(summary)
     wipe(navItems)
     local db = DinoQuestfortschrittDB
     local page = (db.ui.page == "zone") and "zone" or "summary"
+    local navSort = db.ui.navSort or "name"
+
+    for k, b in pairs(navSortBtns) do
+        if k == navSort then b:LockHighlight() else b:UnlockHighlight() end
+    end
 
     -- 1. Gesamtübersicht mit echtem WoW-Pokal-Icon (kein Unicode-Stern!)
     navItems[#navItems + 1] = {
@@ -351,7 +419,7 @@ local function buildNavItems(summary)
         selected = (page == "summary"),
     }
 
-    -- 2. Ausschließlich die WoW-Forever-Kategorien & Gebiete
+    -- 2. Ausschließlich die WoW-Forever-Kategorien & Gebiete (optional nach A-Z, Fast fertig % oder Stufe sortiert)
     for _, cRec in ipairs(ns.categories) do
         local cs = summary.byCat[cRec.id]
         if cs and cs.total > 0 then
@@ -364,20 +432,52 @@ local function buildNavItems(summary)
                 isDone = (cs.done >= cs.total),
             }
             if isOpen then
+                local zoneEntries = {}
                 for _, zRec in ipairs(cRec.zones) do
                     local zs = summary.byZone[zRec.id]
                     if zs and zs.total > 0 then
                         local z100 = (zs.done >= zs.total)
-                        navItems[#navItems + 1] = {
-                            kind      = "zone",
-                            zoneId    = zRec.id,
-                            territory = zRec.territory,
-                            label     = zRec.name,
-                            right     = z100 and (ns.GREEN .. "100%|r") or ns.FormatPercent(zs.done, zs.total),
-                            isDone    = z100,
-                            selected  = (page == "zone" and db.ui.selectedZone == zRec.id),
+                        local pct = (zs.done * 100) / zs.total
+                        zoneEntries[#zoneEntries + 1] = {
+                            zRec = zRec,
+                            zs   = zs,
+                            z100 = z100,
+                            pct  = pct,
                         }
                     end
+                end
+                if navSort == "pct" then
+                    -- "Fast fertig" zuerst (99%..1%), dann 0%, dann bereits 100%-Gebiete
+                    table.sort(zoneEntries, function(a, b)
+                        local ga = a.z100 and 2 or (a.zs.done > 0 and 0 or 1)
+                        local gb = b.z100 and 2 or (b.zs.done > 0 and 0 or 1)
+                        if ga ~= gb then return ga < gb end
+                        if a.pct ~= b.pct then return a.pct > b.pct end
+                        if a.zs.missing ~= b.zs.missing then return a.zs.missing < b.zs.missing end
+                        return a.zRec.name < b.zRec.name
+                    end)
+                elseif navSort == "level" then
+                    table.sort(zoneEntries, function(a, b)
+                        local la = a.zRec.minLevel or 99
+                        local lb = b.zRec.minLevel or 99
+                        if la ~= lb then return la < lb end
+                        local aa = a.zRec.avgLevel or 99
+                        local ab = b.zRec.avgLevel or 99
+                        if aa ~= ab then return aa < ab end
+                        return a.zRec.name < b.zRec.name
+                    end)
+                end
+                for _, ze in ipairs(zoneEntries) do
+                    local zRec, zs, z100 = ze.zRec, ze.zs, ze.z100
+                    navItems[#navItems + 1] = {
+                        kind      = "zone",
+                        zoneId    = zRec.id,
+                        territory = zRec.territory,
+                        label     = zRec.name,
+                        right     = z100 and (ns.GREEN .. "100%|r") or ns.FormatPercent(zs.done, zs.total),
+                        isDone    = z100,
+                        selected  = (page == "zone" and db.ui.selectedZone == zRec.id),
+                    }
                 end
             end
         end
@@ -445,7 +545,31 @@ local function updateNavList()
     end
 end
 
--- ------------------------------------------------------------------ Hauptfenster rechts: Übersicht & Gebiet
+-- ------------------------------------------------------------------ Hauptfenster rechts: Übersicht (+ Globale Suche) & Gebiet
+local function updateGlobalSearchRows()
+    if not globalScroll then return end
+    FauxScrollFrame_Update(globalScroll, #globalRowsData, GLOBAL_NUM_ROWS, GLOBAL_ROW_H)
+    local offset = FauxScrollFrame_GetOffset(globalScroll)
+    local vf = ns.GetViewFaction()
+
+    for i = 1, GLOBAL_NUM_ROWS do
+        local r = globalRowsUI[i]
+        local d = globalRowsData[i + offset]
+        if not d then
+            r:Hide()
+        else
+            r.data = d
+            r:Show()
+            local q = d.quest
+            local isDone = ns.IsStatusDone(d.status)
+            local col = isDone and "|cff80e88f" or (d.status == "active" and "|cffffe066" or "|cffffffff")
+            r.left:SetText(string.format("%s |cff999999[%d]|r %s%s|r%s",
+                statusIcon(d.status), q.level or 0, col, q.name, questTagSuffix(q, vf)))
+            r.right:SetText("|cff9ecbff" .. tostring(q.zoneName or "-") .. "|r")
+        end
+    end
+end
+
 local function refreshSummaryPage(summary)
     local isHorde = (summary.faction == "Horde")
     local facName = isHorde and "Horde" or "Allianz"
@@ -464,6 +588,39 @@ local function refreshSummaryPage(summary)
         summary.zonesComplete, summary.zonesTotal, summary.missing
     ))
 
+    local gNorm = ns.norm(globalSearchTxt)
+    local isSearching = (#gNorm >= 2) or (tonumber(gNorm) ~= nil)
+
+    if isSearching and globalBox then
+        for j = 1, #sumBars do sumBars[j]:Hide() end
+        globalBox:Show()
+        wipe(globalRowsData)
+        local comp = ns.GetCompletionTable(summary.faction)
+        for i = 1, #ns.questList do
+            local q = ns.questList[i]
+            if ns.IsQuestIncludedForFaction(q, summary.faction) then
+                local hit = q.normName:find(gNorm, 1, true)
+                    or tostring(q.id) == gNorm
+                    or ns.norm(q.zoneName or ""):find(gNorm, 1, true)
+                if not hit and q.starterNpcId then
+                    local nName = ns.GetNpcName and ns.GetNpcName(q.starterNpcId)
+                    if nName and ns.norm(nName):find(gNorm, 1, true) then hit = true end
+                end
+                if hit then
+                    globalRowsData[#globalRowsData + 1] = {
+                        quest  = q,
+                        status = ns.GetQuestStatus(q, summary.faction, comp),
+                    }
+                    if #globalRowsData >= 150 then break end
+                end
+            end
+        end
+        updateGlobalSearchRows()
+        return
+    elseif globalBox then
+        globalBox:Hide()
+    end
+
     local idx = 0
     for _, cRec in ipairs(ns.categories) do
         local cs = summary.byCat[cRec.id]
@@ -477,10 +634,13 @@ local function refreshSummaryPage(summary)
             sb.bar:SetMinMaxValues(0, math.max(1, cs.total))
             sb.bar:SetValue(cs.done)
             if cs.done >= cs.total then
+                setBoxBackdrop(sb, 0.13, 0.12, 0.05, 0.85, 0.85, 0.70, 0.22)
                 sb.bar:SetStatusBarColor(0.18, 0.76, 0.30)
             elseif isHorde then
+                setBoxBackdrop(sb, 0.07, 0.08, 0.10, 0.80, 0.44, 0.40, 0.38)
                 sb.bar:SetStatusBarColor(0.82, 0.24, 0.22)
             else
+                setBoxBackdrop(sb, 0.07, 0.08, 0.10, 0.80, 0.38, 0.44, 0.52)
                 sb.bar:SetStatusBarColor(0.22, 0.54, 0.90)
             end
             sb.barText:SetText(string.format("%d / %d  (%s)", cs.done, cs.total, ns.FormatPercent(cs.done, cs.total)))
@@ -531,8 +691,9 @@ local function updateQuestRows()
                 or (cross == "Alliance" and "|cff9ecbff")
                 or (cross == "Horde" and "|cffffb3b3")
                 or "|cffffffff"
-            r.left:SetText(string.format("%s |cff999999[%d]|r %s%s|r%s",
-                statusIcon(d.status), q.level or 0, col, q.name, questTagSuffix(q, vf)))
+            local preTag = (d.missingPre and not isDone) and " |cffff9933[Vorquest]|r" or ""
+            r.left:SetText(string.format("%s |cff999999[%d]|r %s%s|r%s%s",
+                statusIcon(d.status), q.level or 0, col, q.name, preTag, questTagSuffix(q, vf)))
             r.right:SetText("|cff9d9d9d" .. (d.starter or "") .. "|r")
         end
     end
@@ -561,11 +722,16 @@ local function refreshZonePage(summary)
 
     local zRec = selId and ns.zones[selId]
     local zs   = selId and summary.byZone[selId]
-    local qFilter = db.ui.questFilter or "missing"
-    local qNorm   = ns.norm(questSearchTxt)
+    local qFilter   = db.ui.questFilter or "missing"
+    local onlyLvl   = db.ui.onlyReachableLevel and true or false
+    local playerLvl = (UnitLevel and UnitLevel("player")) or 60
+    local qNorm     = ns.norm(questSearchTxt)
 
     for k, b in pairs(questFilterBtns) do
         if k == qFilter then b:LockHighlight() else b:UnlockHighlight() end
+    end
+    if levelFilterBtn then
+        if onlyLvl then levelFilterBtn:LockHighlight() else levelFilterBtn:UnlockHighlight() end
     end
 
     wipe(questRowsData)
@@ -605,12 +771,16 @@ local function refreshZonePage(summary)
                 or (qFilter == "missing" and not isDone)
                 or (qFilter == "completed" and isDone)
             then
-                if qNorm == "" or q.normName:find(qNorm, 1, true) or tostring(q.id) == qNorm then
-                    questRowsData[#questRowsData + 1] = {
-                        quest   = q,
-                        status  = st,
-                        starter = ns.GetQuestStarterText(q),
-                    }
+                if (not onlyLvl) or ((q.reqLevel or 0) <= playerLvl) then
+                    if qNorm == "" or q.normName:find(qNorm, 1, true) or tostring(q.id) == qNorm then
+                        local missPre = (not isDone and ns.GetFirstMissingPreQuest) and ns.GetFirstMissingPreQuest(q, summary.faction, comp) or nil
+                        questRowsData[#questRowsData + 1] = {
+                            quest      = q,
+                            status     = st,
+                            starter    = ns.GetQuestStarterText(q),
+                            missingPre = missPre,
+                        }
+                    end
                 end
             end
         end
@@ -985,6 +1155,8 @@ local function showDungeonQuestTooltip(owner, d, faction)
         or (d.status == "active" and (ns.GOLD .. "Aktuell in deinem Questlog!|r"))
         or (ns.RED .. "Noch offen|r")
     GameTooltip:AddDoubleLine("Questie-Status:", stTxt, 0.8, 0.8, 0.8)
+
+    addRepRewardToTooltip(q)
 
     if d.startInfo then
         GameTooltip:AddLine(" ")
@@ -1797,27 +1969,108 @@ local function buildSummaryPanel(parent)
     sumHeroSub:SetPoint("TOPLEFT", sumHeroTitle, "BOTTOMLEFT", 0, -4)
     sumHeroSub:SetJustifyH("LEFT")
 
+    -- Globale Suche über alle Gebiete hinweg
+    local gsb = makeSearchBox(p, "DinoQFGlobalSearch", 260, "Alle Gebiete durchsuchen (Quest, NPC, #ID)...", function(txt)
+        globalSearchTxt = txt
+        resetScroll(globalScroll)
+        ns.RefreshUI()
+    end)
+    gsb:SetPoint("TOPLEFT", 4, -62)
+    gsb:SetPoint("TOPRIGHT", -2, -62)
+
+    -- Globale Suchergebnis-Liste (ersetzt bei aktiver Suche die Kontinent-Balken)
+    globalBox = CreateFrame("Frame", nil, p, BACKDROP)
+    globalBox:SetPoint("TOPLEFT", 0, -86)
+    globalBox:SetPoint("BOTTOMRIGHT", 0, 0)
+    setBoxBackdrop(globalBox, 0.05, 0.05, 0.07, 0.78, 0.45, 0.45, 0.45)
+
+    globalScroll = CreateFrame("ScrollFrame", "DinoQFGlobalScroll", globalBox, "FauxScrollFrameTemplate")
+    globalScroll:SetPoint("TOPLEFT", 4, -5)
+    globalScroll:SetPoint("BOTTOMRIGHT", -26, 5)
+    globalScroll:SetScript("OnVerticalScroll", function(self, offset)
+        FauxScrollFrame_OnVerticalScroll(self, offset, GLOBAL_ROW_H, updateGlobalSearchRows)
+    end)
+
+    for i = 1, GLOBAL_NUM_ROWS do
+        local r = CreateFrame("Button", nil, globalBox)
+        r:SetHeight(GLOBAL_ROW_H)
+        r:SetPoint("TOPLEFT", 8, -6 - (i - 1) * GLOBAL_ROW_H)
+        r:SetPoint("RIGHT", -28, 0)
+        r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+
+        if i % 2 == 0 then
+            local st = r:CreateTexture(nil, "BACKGROUND")
+            st:SetAllPoints()
+            st:SetColorTexture(1, 1, 1, 0.03)
+        end
+
+        local hl = r:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints()
+        hl:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+        hl:SetBlendMode("ADD")
+        hl:SetAlpha(0.45)
+
+        r.right = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        r.right:SetPoint("RIGHT", -4, 0)
+        r.right:SetWidth(145)
+        r.right:SetJustifyH("RIGHT")
+        if r.right.SetWordWrap then r.right:SetWordWrap(false) end
+
+        r.left = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        r.left:SetPoint("LEFT", 2, 0)
+        r.left:SetPoint("RIGHT", r.right, "LEFT", -6, 0)
+        r.left:SetJustifyH("LEFT")
+        if r.left.SetWordWrap then r.left:SetWordWrap(false) end
+
+        r:SetScript("OnClick", function(self, btn)
+            if not self.data or not self.data.quest then return end
+            local q = self.data.quest
+            if IsModifiedClick("CHATLINK") then
+                ns.TryInsertQuestLink(q.id, q.name, q.level)
+            elseif btn == "RightButton" then
+                ns.JumpToZone(q.zoneId, true)
+            else
+                ns.ShowQuestStartOnMap(q, ns.GetViewFaction(), IsControlKeyDown())
+            end
+        end)
+        r:SetScript("OnEnter", function(self)
+            if self.data and self.data.quest then
+                showQuestTooltip(self, self.data.quest, ns.GetViewFaction())
+            end
+        end)
+        r:SetScript("OnLeave", GameTooltip_Hide)
+
+        globalRowsUI[i] = r
+    end
+    globalBox:Hide()
+
     for i = 1, 7 do
         local card = CreateFrame("Button", nil, p, BACKDROP)
-        card:SetHeight(42)
-        card:SetPoint("TOPLEFT", 0, -64 - (i - 1) * 46)
-        card:SetPoint("TOPRIGHT", 0, -64 - (i - 1) * 46)
-        setBoxBackdrop(card, 0.07, 0.08, 0.10, 0.78, 0.42, 0.42, 0.42)
+        card:SetHeight(40)
+        card:SetPoint("TOPLEFT", 0, -88 - (i - 1) * 44)
+        card:SetPoint("TOPRIGHT", 0, -88 - (i - 1) * 44)
+        setBoxBackdrop(card, 0.07, 0.08, 0.10, 0.80, 0.42, 0.42, 0.42)
         card:RegisterForClicks("LeftButtonUp")
+
+        local hl = card:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetPoint("TOPLEFT", 3, -3)
+        hl:SetPoint("BOTTOMRIGHT", -3, 3)
+        hl:SetColorTexture(1, 0.85, 0.40, 0.07)
 
         card.title = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         card.title:SetPoint("TOPLEFT", 10, -5)
         card.title:SetJustifyH("LEFT")
 
         local barBg = CreateFrame("Frame", nil, card, BACKDROP)
-        barBg:SetPoint("TOPLEFT", 8, -20)
+        barBg:SetPoint("TOPLEFT", 8, -19)
         barBg:SetPoint("BOTTOMRIGHT", -8, 5)
-        setBoxBackdrop(barBg, 0.02, 0.02, 0.03, 0.85, 0.30, 0.30, 0.30)
+        setBoxBackdrop(barBg, 0.02, 0.02, 0.03, 0.88, 0.30, 0.30, 0.30)
 
         local bar = CreateFrame("StatusBar", nil, barBg)
         bar:SetPoint("TOPLEFT", 2, -2)
         bar:SetPoint("BOTTOMRIGHT", -2, 2)
         bar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+        addBarSheen(bar)
         card.bar = bar
 
         card.barText = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -1868,20 +2121,56 @@ local function buildZonePanel(parent)
         resetScroll(questScroll)
         ns.RefreshUI()
     end
-    local bMiss = makeBtn(p, "Fehlt " .. ns.CROSS_SMALL, 78, 21)
+    local bMiss = makeBtn(p, "Fehlt " .. ns.CROSS_SMALL, 68, 21)
     bMiss:SetPoint("TOPLEFT", 0, -60)
     bMiss:SetScript("OnClick", function() setQF("missing") end)
 
-    local bAll = makeBtn(p, "Alle", 58, 21)
-    bAll:SetPoint("LEFT", bMiss, "RIGHT", 4, 0)
+    local bAll = makeBtn(p, "Alle", 44, 21)
+    bAll:SetPoint("LEFT", bMiss, "RIGHT", 3, 0)
     bAll:SetScript("OnClick", function() setQF("all") end)
 
-    local bDone = makeBtn(p, "Erledigt " .. ns.CHECK_SMALL, 88, 21)
-    bDone:SetPoint("LEFT", bAll, "RIGHT", 4, 0)
+    local bDone = makeBtn(p, "Erledigt " .. ns.CHECK_SMALL, 78, 21)
+    bDone:SetPoint("LEFT", bAll, "RIGHT", 3, 0)
     bDone:SetScript("OnClick", function() setQF("completed") end)
     questFilterBtns.missing, questFilterBtns.all, questFilterBtns.completed = bMiss, bAll, bDone
 
-    local sb = makeSearchBox(p, "DinoQFQuestSearch", 175, "Quest suchen...", function(txt)
+    levelFilterBtn = makeBtn(p, "Stufe", 50, 21)
+    levelFilterBtn:SetPoint("LEFT", bDone, "RIGHT", 4, 0)
+    levelFilterBtn:SetScript("OnClick", function()
+        DinoQuestfortschrittDB.ui.onlyReachableLevel = not DinoQuestfortschrittDB.ui.onlyReachableLevel
+        resetScroll(questScroll)
+        ns.RefreshUI()
+    end)
+    levelFilterBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Aktuell annehmbar (Stufen-Filter)", 1, 0.82, 0)
+        GameTooltip:AddLine(string.format("Zeigt nur Quests an, die du mit deiner aktuellen Stufe (%d) bereits annehmen kannst.", (UnitLevel and UnitLevel("player")) or 60), 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    levelFilterBtn:SetScript("OnLeave", GameTooltip_Hide)
+
+    local bNext = makeBtn(p, "Nächste", 66, 21)
+    bNext:SetPoint("LEFT", levelFilterBtn, "RIGHT", 4, 0)
+    bNext:SetScript("OnClick", function()
+        local db = DinoQuestfortschrittDB
+        local zId = db and db.ui and db.ui.selectedZone
+        local vf = ns.GetViewFaction()
+        local nq = ns.GetNearestOpenQuestInZone and ns.GetNearestOpenQuestInZone(zId, vf, db and db.ui and db.ui.onlyReachableLevel)
+        if nq then
+            ns.ShowQuestStartOnMap(nq, vf, false)
+        else
+            ns.Print("In diesem Gebiet gibt es keine weiteren offenen Quests.")
+        end
+    end)
+    bNext:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Nächste offene Quest auf der Karte zeigen", 1, 0.82, 0)
+        GameTooltip:AddLine("Sucht automatisch die nächstgelegene offene Quest in diesem Gebiet und markiert ihren Start mit dem lila S.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    bNext:SetScript("OnLeave", GameTooltip_Hide)
+
+    local sb = makeSearchBox(p, "DinoQFQuestSearch", 150, "Quest suchen...", function(txt)
         questSearchTxt = txt
         resetScroll(questScroll)
         ns.RefreshUI()
@@ -2038,11 +2327,12 @@ local function buildMainWindow()
         prevFontBtn = fb
     end
 
-    gesamtBtn = makeBtn(frame, ns.ICON_TROPHY .. " Gesamt", 96, 20)
-    gesamtBtn:SetPoint("RIGHT", prevFontBtn, "LEFT", -8, 0)
+    gesamtBtn = makeBtn(frame, ns.ICON_TROPHY .. " Gesamt", 92, 20)
+    gesamtBtn:SetPoint("RIGHT", prevFontBtn, "LEFT", -6, 0)
     topSubText:SetPoint("RIGHT", gesamtBtn, "LEFT", -8, 0)
     topSubText:SetJustifyH("LEFT")
     if topSubText.SetWordWrap then topSubText:SetWordWrap(false) end
+    if topSubText.SetMaxLines then topSubText:SetMaxLines(1) end
     gesamtBtn:SetScript("OnClick", function()
         DinoQuestfortschrittDB.ui.page = "summary"
         ns.RefreshUI()
@@ -2065,19 +2355,66 @@ local function buildMainWindow()
     topBar:SetPoint("TOPLEFT", 3, -3)
     topBar:SetPoint("BOTTOMRIGHT", -3, 3)
     topBar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+    addBarSheen(topBar)
 
     topBarText = topBar:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     topBarText:SetPoint("CENTER")
 
-    -- Linke Seitenleiste (reine Erfolgs-Kategorien & Gebiete, OHNE Quest-Drops/Einstellungen!)
+    local headerDivider = frame:CreateTexture(nil, "ARTWORK")
+    headerDivider:SetPoint("TOPLEFT", 18, -73)
+    headerDivider:SetPoint("TOPRIGHT", -18, -73)
+    headerDivider:SetHeight(1)
+    headerDivider:SetColorTexture(0.85, 0.72, 0.30, 0.38)
+
+    -- Linke Seitenleiste (mit Sortier-Leiste A-Z / % Fast fertig / Stufe)
     local navBox = CreateFrame("Frame", nil, frame, BACKDROP)
     navBox:SetPoint("TOPLEFT", 16, -78)
     navBox:SetPoint("BOTTOMLEFT", 16, 42)
     navBox:SetWidth(236)
-    setBoxBackdrop(navBox, 0.05, 0.05, 0.07, 0.82, 0.45, 0.45, 0.45)
+    setBoxBackdrop(navBox, 0.05, 0.05, 0.07, 0.84, 0.48, 0.46, 0.42)
+
+    local sortBar = CreateFrame("Frame", nil, navBox)
+    sortBar:SetPoint("TOPLEFT", 5, -5)
+    sortBar:SetPoint("TOPRIGHT", -5, -5)
+    sortBar:SetHeight(20)
+
+    local sortLbl = sortBar:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    sortLbl:SetPoint("LEFT", 2, 0)
+    sortLbl:SetText("Sort:")
+
+    local function setNavSort(mode)
+        DinoQuestfortschrittDB.ui.navSort = mode
+        resetScroll(navScroll)
+        ns.RefreshUI()
+    end
+    local sbAZ = makeBtn(sortBar, "A-Z", 44, 18)
+    sbAZ:SetPoint("LEFT", sortLbl, "RIGHT", 4, 0)
+    sbAZ:SetScript("OnClick", function() setNavSort("name") end)
+
+    local sbPct = makeBtn(sortBar, "Fast 100%", 76, 18)
+    sbPct:SetPoint("LEFT", sbAZ, "RIGHT", 2, 0)
+    sbPct:SetScript("OnClick", function() setNavSort("pct") end)
+    sbPct:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Sortierung: Fast fertig zuerst", 1, 0.82, 0)
+        GameTooltip:AddLine("Zeigt angefangene Gebiete mit dem höchsten Fortschritt ganz oben, damit du schnell auf 100% kommst.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    sbPct:SetScript("OnLeave", GameTooltip_Hide)
+
+    local sbLvl = makeBtn(sortBar, "Stufe", 50, 18)
+    sbLvl:SetPoint("LEFT", sbPct, "RIGHT", 2, 0)
+    sbLvl:SetScript("OnClick", function() setNavSort("level") end)
+    navSortBtns.name, navSortBtns.pct, navSortBtns.level = sbAZ, sbPct, sbLvl
+
+    local sortDiv = navBox:CreateTexture(nil, "ARTWORK")
+    sortDiv:SetPoint("TOPLEFT", 5, -26)
+    sortDiv:SetPoint("TOPRIGHT", -5, -26)
+    sortDiv:SetHeight(1)
+    sortDiv:SetColorTexture(1, 0.82, 0, 0.18)
 
     navScroll = CreateFrame("ScrollFrame", "DinoQFNavScroll", navBox, "FauxScrollFrameTemplate")
-    navScroll:SetPoint("TOPLEFT", 4, -5)
+    navScroll:SetPoint("TOPLEFT", 4, -28)
     navScroll:SetPoint("BOTTOMRIGHT", -26, 5)
     navScroll:SetScript("OnVerticalScroll", function(self, offset)
         FauxScrollFrame_OnVerticalScroll(self, offset, NAV_ROW_H, updateNavList)
@@ -2086,7 +2423,7 @@ local function buildMainWindow()
     for i = 1, NAV_NUM_ROWS do
         local r = CreateFrame("Button", nil, navBox)
         r:SetHeight(NAV_ROW_H)
-        r:SetPoint("TOPLEFT", 5, -6 - (i - 1) * NAV_ROW_H)
+        r:SetPoint("TOPLEFT", 5, -29 - (i - 1) * NAV_ROW_H)
         r:SetPoint("RIGHT", -27, 0)
         r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 

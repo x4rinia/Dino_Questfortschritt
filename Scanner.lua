@@ -1001,6 +1001,7 @@ function ns.StartScanner()
                                     isEvent        = isHoliday,
                                     centaurClan    = centaurClan, -- "Gelkis" | "Magram" | nil
                                     isBloodsail    = isBloodsail,
+                                    repReward      = (type(repReward) == "table" and #repReward > 0) and repReward or nil,
                                     startedBy      = startedBy,
                                     starterNpcId   = starterNpcId,
                                     starterObjId   = starterObjId,
@@ -1164,6 +1165,9 @@ function ns.FinalizeScan()
                 territory = ZONE_TERRITORY[q.zoneId],
                 catId     = q.catId,
                 catName   = q.catName,
+                minLevel  = 999,
+                maxLevel  = 0,
+                sumLevel  = 0,
                 quests    = {},
             }
             ns.zones[q.zoneId] = zRec
@@ -1175,7 +1179,17 @@ function ns.FinalizeScan()
             end
             cRec.zones[#cRec.zones + 1] = zRec
         end
+        local ql = q.level or 0
+        if ql > 0 then
+            if ql < zRec.minLevel then zRec.minLevel = ql end
+            if ql > zRec.maxLevel then zRec.maxLevel = ql end
+            zRec.sumLevel = zRec.sumLevel + ql
+        end
         zRec.quests[#zRec.quests + 1] = q
+    end
+    for _, zRec in pairs(ns.zones) do
+        if zRec.minLevel == 999 then zRec.minLevel = 1 end
+        zRec.avgLevel = (#zRec.quests > 0 and zRec.sumLevel > 0) and (zRec.sumLevel / #zRec.quests) or zRec.minLevel
     end
 
     for _, catId in ipairs(CATEGORY_ORDER) do
@@ -1790,4 +1804,114 @@ function ns.GetQuestsAtMapSpot(info, faction, primaryQuest)
         end
     end
     return result
+end
+
+-- ------------------------------------------------------------------ Fraktionsnamen für Ruf-Belohnungs-Tooltips
+local FACTION_NAME_FALLBACK = {
+    [21]   = "Beutebucht",
+    [47]   = "Eisenschmiede",
+    [54]   = "Gnomeregan",
+    [59]   = "Thoriumbruderschaft",
+    [68]   = "Unterstadt",
+    [69]   = "Darnassus",
+    [72]   = "Sturmwind",
+    [76]   = "Orgrimmar",
+    [81]   = "Donnerfels",
+    [87]   = "Blutsegelbukaniere",
+    [92]   = "Gelkisklan",
+    [93]   = "Magramklan",
+    [270]  = "Stamm der Zandalar",
+    [349]  = "Ravenholdt",
+    [369]  = "Gadgetzan",
+    [470]  = "Ratschet",
+    [509]  = "Der Bund von Arathor",
+    [510]  = "Die Entweihten",
+    [529]  = "Argentumdämmerung",
+    [530]  = "Dunkelspeertrolle",
+    [576]  = "Holzschlundfeste",
+    [577]  = "Ewige Warte",
+    [589]  = "Wintersäblerausbilder",
+    [609]  = "Zirkel des Cenarius",
+    [729]  = "Frostwolfklan",
+    [730]  = "Sturmlanzengarde",
+    [749]  = "Hydraxianer",
+    [809]  = "Shen'dralar",
+    [889]  = "Vorhut der Kriegshymnen",
+    [890]  = "Silberschwingen",
+    [909]  = "Dunkelmond-Jahrmarkt",
+    [910]  = "Brut Nozdormus",
+    [2587] = "Handwerkergilde",
+}
+
+local factionNameCache = {}
+
+function ns.GetFactionNameSafe(factionId)
+    if not factionId or factionId <= 0 then return nil end
+    if factionNameCache[factionId] then return factionNameCache[factionId] end
+    local name = nil
+    if C_Reputation and type(C_Reputation.GetFactionDataByID) == "function" then
+        local ok, data = pcall(C_Reputation.GetFactionDataByID, factionId)
+        if ok and type(data) == "table" and type(data.name) == "string" and data.name ~= "" then
+            name = data.name
+        end
+    end
+    if not name and type(GetFactionInfoByID) == "function" then
+        local ok, fname = pcall(GetFactionInfoByID, factionId)
+        if ok and type(fname) == "string" and fname ~= "" then
+            name = fname
+        end
+    end
+    name = name or FACTION_NAME_FALLBACK[factionId] or ("Fraktion #" .. tostring(factionId))
+    factionNameCache[factionId] = name
+    return name
+end
+
+-- Findet die nächstgelegene (oder nächste sinnvolle) noch offene Quest in einem Gebiet für "Nächste Quest"-Klick
+function ns.GetNearestOpenQuestInZone(zoneId, faction, onlyReachableLevel)
+    local zRec = zoneId and ns.zones[zoneId]
+    if not zRec then return nil end
+    faction = faction or ns.GetViewFaction()
+    local comp = ns.GetCompletionTable(faction)
+    local playerLvl = (UnitLevel and UnitLevel("player")) or 60
+
+    local playerMapId, px, py = nil, nil, nil
+    if C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition then
+        playerMapId = C_Map.GetBestMapForUnit("player")
+        if playerMapId then
+            local pos = C_Map.GetPlayerMapPosition(playerMapId, "player")
+            if pos and pos.GetXY then
+                local nx, ny = pos:GetXY()
+                if nx and ny and (nx > 0 or ny > 0) then
+                    px, py = nx * 100, ny * 100
+                end
+            end
+        end
+    end
+
+    local bestQ, bestScore = nil, nil
+    for _, q in ipairs(zRec.quests) do
+        if ns.IsQuestIncludedForFaction(q, faction) then
+            local st = ns.GetQuestStatus(q, faction, comp)
+            if not ns.IsStatusDone(st) and st ~= "active" then
+                if (not onlyReachableLevel) or ((q.reqLevel or 0) <= playerLvl) then
+                    local missPre = ns.GetFirstMissingPreQuest and ns.GetFirstMissingPreQuest(q, faction, comp) or nil
+                    local info = ns.GetQuestStartMapInfo and ns.GetQuestStartMapInfo(q, faction) or nil
+                    -- Quests ohne offene Vorquest deutlich bevorzugen; bei gleicher Karte echte Entfernung werten
+                    local score = (missPre and 100000 or 0) + (q.level or 60) * 10
+                    if playerMapId and px and py and info and info.uiMapId == playerMapId and info.x and info.y then
+                        local dx = info.x - px
+                        local dy = info.y - py
+                        score = (missPre and 100000 or 0) + math.sqrt(dx * dx + dy * dy)
+                    elseif not info then
+                        score = score + 50000
+                    end
+                    if not bestScore or score < bestScore then
+                        bestScore = score
+                        bestQ = q
+                    end
+                end
+            end
+        end
+    end
+    return bestQ
 end

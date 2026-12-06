@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.6.0"
+ns.VERSION = "1.7.0"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 
@@ -168,13 +168,15 @@ local DEFAULTS = {
         hide  = false,
     },
     ui = {
-        page         = "summary", -- "summary" | "zone"
-        viewFaction  = nil,       -- "Alliance" | "Horde" (Wechsel erfolgt in den Einstellungen)
-        selectedZone = nil,
-        questFilter  = "missing", -- "missing" | "all" | "completed"
-        dropMode      = "starter", -- "starter" | "objective" | "all"
-        dropFilter    = "missing", -- "all" | "missing" | "completed"
-        dungeonFilter = "missing", -- "missing" | "active" | "all" | "completed"
+        page               = "summary", -- "summary" | "zone"
+        viewFaction        = nil,       -- "Alliance" | "Horde" (Wechsel erfolgt in den Einstellungen)
+        selectedZone       = nil,
+        navSort            = "name",    -- "name" | "pct" | "level"
+        questFilter        = "missing", -- "missing" | "all" | "completed"
+        onlyReachableLevel = false,     -- Nur Quests bis zum aktuellen Charakter-Level anzeigen
+        dropMode           = "starter", -- "starter" | "objective" | "all"
+        dropFilter         = "missing", -- "all" | "missing" | "completed"
+        dungeonFilter      = "missing", -- "missing" | "active" | "all" | "completed"
     },
 }
 
