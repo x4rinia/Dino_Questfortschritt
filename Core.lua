@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.10.1"
+ns.VERSION = "1.10.2"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 
@@ -611,6 +611,20 @@ function ns.CheckQuestCompletedDirect(rawInput, silent)
             local fq = ns.quests and ns.quests[followId]
             extraHint = string.format("\n|cffffd100Hinweis:|r Folgequest '%s' (#%d) ist bereits erledigt - deshalb bietet der NPC diese Quest nicht mehr an.",
                 fq and fq.name or ("Quest #" .. followId), followId)
+        end
+    end
+    if extraHint == "" and ns.GetExtraExclusiveLocks then
+        local locks = ns.GetExtraExclusiveLocks(qid)
+        if type(locks) == "table" then
+            for i = 1, #locks do
+                local lid = locks[i]
+                if isBlizzardQuestFlaggedCompleted(lid) == true then
+                    local lq = ns.quests and ns.quests[lid]
+                    extraHint = string.format("\n|cff88ddffAlternativpfad:|r '%s' (#%d) ist bereits erledigt - diese Quest zählt automatisch als erledigt!",
+                        lq and lq.name or ("Quest #" .. lid), lid)
+                    break
+                end
+            end
         end
     end
 

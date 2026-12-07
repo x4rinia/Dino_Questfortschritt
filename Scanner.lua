@@ -1372,9 +1372,29 @@ function ns.IsDropIncludedForFaction(dRec, faction)
     return true
 end
 
+-- Bekannte Alternativ-/Weg-A-vs-Weg-B-Quests, deren Ausschluss in QuestieDB fehlt:
+-- Ist eine der gelisteten Quests bereits erledigt, ist diese Quest im Spiel nicht mehr machbar und zählt als Alternativpfad erledigt!
+local EXTRA_EXCLUSIVE_LOCKS = {
+    [535] = { 533, 503, 511, 514, 525, 537 }, -- Valik (Weg A) <-> Infiltration / Gol'dir (Weg B Drop)
+    [635] = { 642, 651, 652, 653, 656, 688 }, -- Kristall in den Bergen (Anhänger von Myzrael) <-> Prinzessin Myzrael-Reihe
+}
+
+function ns.GetExtraExclusiveLocks(qid)
+    return EXTRA_EXCLUSIVE_LOCKS[qid]
+end
+
 -- Prüft inkl. Folgeketten, ob eine Quest durch eine bereits abgeschlossene Alternativ-Entscheidung (exclusiveTo) gesperrt ist
 local function isLockedByExclusiveChoice(q, compTable, depth)
     if not q or (depth or 0) > 4 then return false end
+    local extraLocks = EXTRA_EXCLUSIVE_LOCKS[q.id]
+    if extraLocks then
+        for i = 1, #extraLocks do
+            local lid = extraLocks[i]
+            if compTable[lid] or (ns.IsBlizzardQuestCompleted and ns.IsBlizzardQuestCompleted(lid) == true) then
+                return true
+            end
+        end
+    end
     if q.breadcrumbFor and compTable[q.breadcrumbFor] then
         return true
     end
