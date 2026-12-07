@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.9.0"
+ns.VERSION = "1.10.0"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 
@@ -530,6 +530,9 @@ local function isBlizzardQuestOnLog(questId)
     return ns.activeQuestLog and ns.activeQuestLog[questId] and true or false
 end
 
+ns.IsBlizzardQuestCompleted = isBlizzardQuestFlaggedCompleted
+ns.IsBlizzardQuestOnLog     = isBlizzardQuestOnLog
+
 -- Prüft eine Quest-ID direkt per WoW-Befehl (auch für Makros: /dqf check <ID> oder /dqf <ID>)
 -- Ist sie abgeschlossen, wird sie sofort automatisch im Tool als erledigt markiert!
 function ns.CheckQuestCompletedDirect(rawInput, silent)
@@ -711,6 +714,7 @@ ev:RegisterEvent("QUEST_LOG_UPDATE")
 ev:RegisterEvent("UPDATE_FACTION")
 ev:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 ev:RegisterEvent("ZONE_CHANGED")
+ev:RegisterEvent("BAG_UPDATE_DELAYED")
 
 local questieHooked = false
 local syncPending = false
@@ -796,6 +800,10 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     elseif event == "ZONE_CHANGED_NEW_AREA" or event == "ZONE_CHANGED" then
         if ns.IsUIShown and ns.IsUIShown() and ns.RefreshUI then
             ns.RefreshUI()
+        end
+    elseif event == "BAG_UPDATE_DELAYED" then
+        if ns.RefreshCheckWindow then
+            ns.RefreshCheckWindow()
         end
     end
 end)

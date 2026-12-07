@@ -10,8 +10,9 @@ ns.quests     = {} -- [questId] = QuestRecord
 ns.questList  = {} -- sortierte Liste aller gültigen WoW-Forever-Quests (ohne Klassenquests)
 ns.zones      = {} -- [zoneId] = { id, name, normName, catId, catName, quests = { qRec, ... } }
 ns.categories = {} -- sortierte Liste { id, name, zones = { zRec, ... } }
-ns.drops      = {} -- Liste aller Quest-Drops (Starter-Drops & Ziel-Drops)
-ns.dungeons   = {} -- nach Stufe geordnete Liste aller Dungeons { id, name, minLevel, maxLevel, quests = { qRec, ... } }
+ns.drops        = {} -- Liste aller Quest-Drops (Starter-Drops & Ziel-Drops)
+ns.dungeons     = {} -- nach Stufe geordnete Liste aller Dungeons { id, name, minLevel, maxLevel, quests = { qRec, ... } }
+ns.itemToQuests = {} -- [itemId] = { qid1, qid2, ... } (für Taschen-Quest-Item-Prüfung)
 
 local QuestieDB, ZoneDB, DropDB, QuestieCorrections, QuestieQuestBlacklist, QuestieEvent, QuestiePlayer, l10n
 
@@ -884,6 +885,7 @@ function ns.StartScanner()
     wipe(ns.categories)
     wipe(ns.drops)
     wipe(ns.dungeons)
+    wipe(ns.itemToQuests)
 
     ns.scanTotal    = #idList
     ns.scanProgress = 0
@@ -1023,9 +1025,28 @@ function ns.StartScanner()
                                 ns.quests[qid] = qRec
                                 ns.questList[#ns.questList + 1] = qRec
 
+                                local function linkItemToQuest(iid, qidNum)
+                                    if not iid or iid <= 0 then return end
+                                    local lst = ns.itemToQuests[iid]
+                                    if not lst then
+                                        ns.itemToQuests[iid] = { qidNum }
+                                    else
+                                        for k = 1, #lst do
+                                            if lst[k] == qidNum then return end
+                                        end
+                                        lst[#lst + 1] = qidNum
+                                    end
+                                end
+
+                                local sourceItemId = QueryQuest(qid, "sourceItemId")
+                                if sourceItemId and sourceItemId > 0 then
+                                    linkItemToQuest(sourceItemId, qid)
+                                end
+
                                 if starterItemIds then
                                     for sIdx = 1, #starterItemIds do
                                         local iid = starterItemIds[sIdx]
+                                        linkItemToQuest(iid, qid)
                                         local dKey = "S:" .. iid .. ":" .. qid
                                         if not seenDropKey[dKey] then
                                             seenDropKey[dKey] = true
@@ -1040,6 +1061,7 @@ function ns.StartScanner()
                                         local itemObj = objectives[3][oIdx]
                                         local iid = type(itemObj) == "table" and itemObj[1] or nil
                                         if iid and iid > 0 then
+                                            linkItemToQuest(iid, qid)
                                             local dKey = "O:" .. iid .. ":" .. qid
                                             if not seenDropKey[dKey] then
                                                 seenDropKey[dKey] = true
@@ -1921,4 +1943,231 @@ function ns.GetNearestOpenQuestInZone(zoneId, faction, onlyReachableLevel)
         end
     end
     return bestQ
+end
+
+-- ------------------------------------------------------------------ Taschen-Scan: Quest-Items in den Taschen prüfen (erledigt / kann weg vs. wird gebraucht)
+-- Wichtige wiederverwendbare Schlüssel, Zugänge & Werkzeuge, die NIEMALS als "Kann weg" markiert werden dürfen
+local KEEP_FOREVER_ITEMS = {
+    [5396]  = true, -- Schlüssel zur Kammer (Searing Gorge)
+    [6893]  = true, -- Werkstattschlüssel (Gnomeregan)
+    [7146]  = true, -- Der Scharlachrote Schlüssel
+    [9240]  = true, -- Schlaghammer von Zul'Farrak
+    [10699] = true, -- Yeh'kinyas Dornenzweig
+    [11000] = true, -- Schattenfelsschlüssel (BRD)
+    [12344] = true, -- Siegel des Aufstiegs (UBRS)
+    [12382] = true, -- Schlüssel zur Stadt (Stratholme)
+    [13704] = true, -- Skelettschlüssel (Scholomance)
+    [16309] = true, -- Drachenfeueramulett (Onyxia)
+    [17191] = true, -- Szepter von Celebras (Maraudon)
+    [17333] = true, -- Aqualquintessenz (MC)
+    [18249] = true, -- Mondsichelschlüssel (Düsterbruch)
+    [22754] = true, -- Ewige Quintessenz (MC)
+}
+
+local function getBagNumSlots(bag)
+    if C_Container and C_Container.GetContainerNumSlots then
+        return C_Container.GetContainerNumSlots(bag) or 0
+    elseif GetContainerNumSlots then
+        return GetContainerNumSlots(bag) or 0
+    end
+    return 0
+end
+
+local function getBagSlotInfo(bag, slot)
+    if C_Container and C_Container.GetContainerItemInfo then
+        local info = C_Container.GetContainerItemInfo(bag, slot)
+        if info and info.itemID then
+            return info.itemID, info.stackCount or 1, info.iconFileID, info.hyperlink
+        end
+        return nil
+    elseif GetContainerItemInfo then
+        local tex, count, _, _, _, _, link, _, _, itemId = GetContainerItemInfo(bag, slot)
+        if itemId then
+            return itemId, count or 1, tex, link
+        end
+    end
+    return nil
+end
+
+local function getBagSlotQuestInfo(bag, slot)
+    if C_Container and C_Container.GetContainerItemQuestInfo then
+        local ok, qi = pcall(C_Container.GetContainerItemQuestInfo, bag, slot)
+        if ok and type(qi) == "table" then
+            return qi.isQuestItem and true or false, qi.questID, qi.isActive and true or false
+        end
+    elseif GetContainerItemQuestInfo then
+        local ok, isQ, qid, isAct = pcall(GetContainerItemQuestInfo, bag, slot)
+        if ok then
+            return isQ and true or false, qid, isAct and true or false
+        end
+    end
+    return false, nil, false
+end
+
+local function getItemClassIdSafe(itemId)
+    if C_Item and C_Item.GetItemInfoInstant then
+        local _, _, _, _, _, classID = C_Item.GetItemInfoInstant(itemId)
+        return classID
+    elseif GetItemInfoInstant then
+        local _, _, _, _, _, classID = GetItemInfoInstant(itemId)
+        return classID
+    end
+    return nil
+end
+
+function ns.ScanBagQuestItems()
+    ns.ScanActiveQuestLog()
+    local fac = ns.playerFaction or ns.GetViewFaction()
+    local comp = ns.GetCompletionTable(fac)
+    local byItem = {}
+    local orderList = {}
+
+    for bag = 0, 4 do
+        local numSlots = getBagNumSlots(bag)
+        for slot = 1, numSlots do
+            local itemId, count, icon, link = getBagSlotInfo(bag, slot)
+            if itemId and itemId > 0 then
+                local isQFlag, slotQuestId = getBagSlotQuestInfo(bag, slot)
+                local classId = getItemClassIdSafe(itemId)
+                local isQuestClass = (classId == 12) -- Enum.ItemClass.Questitem
+
+                local startQ = nil
+                if QuestieDB and QuestieDB.QueryItemSingle then
+                    local okS, sq = pcall(QuestieDB.QueryItemSingle, itemId, "startQuest")
+                    if okS and type(sq) == "number" and sq > 0 then
+                        startQ = sq
+                    end
+                end
+
+                -- Nur echte Quest-Items in den Taschen erfassen (keine normalen Handwerksmaterialien wie Stoff/Erz)
+                if isQFlag or isQuestClass or (slotQuestId and slotQuestId > 0) or startQ then
+                    local rec = byItem[itemId]
+                    if not rec then
+                        local iName = (QuestieDB and QuestieDB.QueryItemSingle and QuestieDB.QueryItemSingle(itemId, "name"))
+                            or (link and link:match("%[(.-)%]"))
+                            or (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(itemId))
+                            or ("Gegenstand #" .. tostring(itemId))
+                        rec = {
+                            itemId = itemId,
+                            name   = iName,
+                            icon   = icon or ns.GetItemIconSafe(itemId),
+                            link   = link,
+                            count  = 0,
+                            bag    = bag,
+                            slot   = slot,
+                            qids   = {},
+                            qidSet = {},
+                        }
+                        byItem[itemId] = rec
+                        orderList[#orderList + 1] = rec
+                    end
+                    rec.count = rec.count + (count or 1)
+
+                    local function addQ(qid)
+                        if type(qid) == "number" and qid > 0 and not rec.qidSet[qid] then
+                            rec.qidSet[qid] = true
+                            rec.qids[#rec.qids + 1] = qid
+                        end
+                    end
+                    addQ(slotQuestId)
+                    addQ(startQ)
+                    if ns.itemToQuests and ns.itemToQuests[itemId] then
+                        for i = 1, #ns.itemToQuests[itemId] do
+                            addQ(ns.itemToQuests[itemId][i])
+                        end
+                    end
+                    if QuestieDB and QuestieDB.QueryItemSingle then
+                        local okR, rel = pcall(QuestieDB.QueryItemSingle, itemId, "relatedQuests")
+                        if okR and type(rel) == "table" then
+                            for i = 1, #rel do
+                                addQ(rel[i])
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local results = {}
+    local obsoleteCount = 0
+
+    for _, rec in ipairs(orderList) do
+        local questDetails = {}
+        local relevantTotal, doneCount, activeCount, openCount = 0, 0, 0, 0
+        local firstOpenQuest = nil
+
+        for _, qid in ipairs(rec.qids) do
+            local q = ns.quests and ns.quests[qid]
+            local include = true
+            if q and q.faction ~= "Both" and q.faction ~= fac then
+                include = false
+            end
+            if include then
+                relevantTotal = relevantTotal + 1
+                local blizzDone = ns.IsBlizzardQuestCompleted and ns.IsBlizzardQuestCompleted(qid) == true
+                local isOnLog   = ns.IsBlizzardQuestOnLog and ns.IsBlizzardQuestOnLog(qid) == true
+                local isDone    = blizzDone or (comp[qid] and true or false) or (ns.IsManualQuestDone and ns.IsManualQuestDone(qid, fac))
+                if not isDone and q then
+                    local st = ns.GetQuestStatus(q, fac, comp)
+                    if ns.IsStatusDone(st) then isDone = true end
+                end
+
+                local qStatus
+                if isOnLog then
+                    qStatus = "active"
+                    activeCount = activeCount + 1
+                elseif isDone then
+                    qStatus = "completed"
+                    doneCount = doneCount + 1
+                else
+                    qStatus = "missing"
+                    openCount = openCount + 1
+                    if not firstOpenQuest and q then
+                        firstOpenQuest = q
+                    end
+                end
+
+                local qName = (q and q.name)
+                    or (QuestieDB and QuestieDB.QueryQuestSingle and QuestieDB.QueryQuestSingle(qid, "name"))
+                    or (C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(qid))
+                    or ("Quest #" .. tostring(qid))
+                questDetails[#questDetails + 1] = {
+                    id     = qid,
+                    name   = qName,
+                    level  = q and q.level or 0,
+                    zone   = q and q.zoneName or nil,
+                    quest  = q,
+                    status = qStatus,
+                }
+            end
+        end
+
+        local status, priority
+        if KEEP_FOREVER_ITEMS[rec.itemId] then
+            status, priority = "keep", 4
+        elseif activeCount > 0 then
+            status, priority = "active", 3
+        elseif relevantTotal > 0 and openCount == 0 and doneCount == relevantTotal then
+            status, priority = "obsolete", 1
+            obsoleteCount = obsoleteCount + 1
+        elseif openCount > 0 then
+            status, priority = "needed", 2
+        else
+            status, priority = "unknown", 5
+        end
+
+        rec.status         = status
+        rec.priority       = priority
+        rec.quests         = questDetails
+        rec.firstOpenQuest = firstOpenQuest
+        results[#results + 1] = rec
+    end
+
+    table.sort(results, function(a, b)
+        if a.priority ~= b.priority then return a.priority < b.priority end
+        return a.name < b.name
+    end)
+
+    return results, obsoleteCount
 end

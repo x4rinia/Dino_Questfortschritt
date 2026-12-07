@@ -5,7 +5,7 @@ local _, ns = ...
 local W, H = 760, 545
 local DROPS_W, DROPS_H = 620, 470
 local DUNG_W, DUNG_H   = 640, 500
-local CHECK_W, CHECK_H = 495, 255
+local CHECK_W, CHECK_H = 560, 485
 local SET_W, SET_H     = 505, 560
 local BACKDROP = BackdropTemplateMixin and "BackdropTemplate" or nil
 local FONT_SIZES = { [1] = 10, [2] = 12, [3] = 14 }
@@ -49,16 +49,20 @@ local dungCountText
 local activePinnedQuestId        = nil
 local mapPin, mapPinWatcher      = nil, nil
 
--- Extra-Fenster: Einstellungen
+-- Extra-Fenster: Einstellungen & Quest prüfen (inkl. Taschen-Quest-Items)
 local settingsChecks    = {}
 local factionChoiceBtns = {}
 local charInfoText
+local bagScroll, bagRowsUI = nil, {}
+local bagRowsData          = {}
+local bagHeaderText        = nil
 
 local NAV_ROW_H, NAV_NUM_ROWS       = 22, 16
 local QUEST_ROW_H, QUEST_NUM_ROWS   = 22, 12
 local GLOBAL_ROW_H, GLOBAL_NUM_ROWS = 22, 13
 local DROP_ROW_H, DROP_NUM_ROWS     = 24, 14
 local DUNG_ROW_H, DUNG_NUM_ROWS     = 22, 16
+local BAG_ROW_H, BAG_NUM_ROWS       = 24, 9
 
 -- ------------------------------------------------------------------ Basis-Helfer
 local function setDialogBackdrop(f)
@@ -193,6 +197,10 @@ local function applyFontSize()
         if r.right then r.right:SetFont(face, math.max(9, sz - 1), flags) end
     end
     for _, r in ipairs(dungRowsUI) do
+        if r.left then r.left:SetFont(face, sz, flags) end
+        if r.right then r.right:SetFont(face, math.max(9, sz - 1), flags) end
+    end
+    for _, r in ipairs(bagRowsUI) do
         if r.left then r.left:SetFont(face, sz, flags) end
         if r.right then r.right:SetFont(face, math.max(9, sz - 1), flags) end
     end
@@ -1759,13 +1767,124 @@ local function refreshSettingsWindow()
     end
 end
 
--- ------------------------------------------------------------------ Extra-Fenster 4: Quest-ID direkt beim WoW-Server prüfen
+-- ------------------------------------------------------------------ Extra-Fenster 4: Quest-ID prüfen & Taschen-Quest-Items
+local function showBagItemTooltip(owner, rec)
+    if not rec then return end
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:AddDoubleLine(
+        "|T" .. tostring(rec.icon or ns.GetItemIconSafe(rec.itemId)) .. ":16:16:0:0|t |cffffd100" .. tostring(rec.name) .. "|r",
+        string.format("|cff888888Item #%d|r", rec.itemId or 0)
+    )
+    GameTooltip:AddDoubleLine("Tasche / Platz:", string.format("Tasche %d, Platz %d (x%d)", (rec.bag or 0) + 1, rec.slot or 1, rec.count or 1), 0.8, 0.8, 0.8, 1, 1, 1)
+
+    if rec.status == "obsolete" then
+        GameTooltip:AddLine("|cffff5555Kann weg! Alle zugehörigen Quests sind bereits abgeschlossen.|r", 1, 0.4, 0.4, true)
+    elseif rec.status == "active" then
+        GameTooltip:AddLine("|cffffe066Behalten: Zugehörige Quest ist aktuell in deinem Questlog.|r", 1, 0.9, 0.4, true)
+    elseif rec.status == "needed" then
+        GameTooltip:AddLine("|cff33ff66Wird noch gebraucht: Mindestens eine zugehörige Quest ist noch offen.|r", 0.4, 1, 0.5, true)
+    elseif rec.status == "keep" then
+        GameTooltip:AddLine("|cff66ccffBehalten: Wichtiger Schlüssel / wiederverwendbarer Zugangsgegenstand.|r", 0.5, 0.85, 1, true)
+    else
+        GameTooltip:AddLine("|cff9d9d9dKeine Quest-Zuordnung in QuestieDB (Sonder-Item / Schlüssel - im Zweifel behalten).|r", 0.75, 0.75, 0.75, true)
+    end
+
+    if type(rec.quests) == "table" and #rec.quests > 0 then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Zugehörige Quests (lt. WoW-Server):", 1, 0.82, 0)
+        for i = 1, math.min(#rec.quests, 8) do
+            local qd = rec.quests[i]
+            local stTxt = (qd.status == "completed" and (ns.GREEN .. "Erledigt|r"))
+                or (qd.status == "active" and "|cffffe066Im Questlog|r")
+                or (ns.RED .. "Noch offen|r")
+            local zInfo = qd.zone and (" |cff9d9d9d(" .. qd.zone .. ")|r") or ""
+            GameTooltip:AddDoubleLine(
+                string.format("  %s [%d] %s (#%d)%s", statusIcon(qd.status), qd.level or 0, qd.name or "?", qd.id or 0, zInfo),
+                stTxt
+            )
+        end
+    end
+
+    GameTooltip:AddLine(" ")
+    if rec.firstOpenQuest then
+        GameTooltip:AddLine("Linksklick: Offene Quest auf der Karte zeigen · Shift-Klick: Itemlink in Chat", 0.65, 0.85, 1)
+    else
+        GameTooltip:AddLine("Shift-Klick: Itemlink in den Chat einfügen", 0.65, 0.85, 1)
+    end
+    GameTooltip:Show()
+end
+
+local function updateBagRows()
+    if not bagScroll then return end
+    FauxScrollFrame_Update(bagScroll, #bagRowsData, BAG_NUM_ROWS, BAG_ROW_H)
+    local offset = FauxScrollFrame_GetOffset(bagScroll)
+
+    for i = 1, BAG_NUM_ROWS do
+        local r = bagRowsUI[i]
+        local rec = bagRowsData[i + offset]
+        if not rec then
+            r:Hide()
+        else
+            r.data = rec
+            r:Show()
+            r.icon:SetTexture(rec.icon or ns.GetItemIconSafe(rec.itemId))
+            r.obsBg:SetShown(rec.status == "obsolete")
+
+            local cntTxt = (rec.count and rec.count > 1) and (" |cffccccccx" .. rec.count .. "|r") or ""
+            local qHint = ""
+            if rec.quests and rec.quests[1] then
+                qHint = " |cff999999- " .. (rec.quests[1].name or "") .. "|r"
+            end
+            local nameCol = (rec.status == "obsolete" and "|cffff8080")
+                or (rec.status == "needed" and "|cff88ff99")
+                or (rec.status == "active" and "|cffffe066")
+                or (rec.status == "keep" and "|cff70c4ff")
+                or "|cffffffff"
+            r.left:SetText(string.format("%s%s|r%s%s", nameCol, rec.name or "?", cntTxt, qHint))
+
+            local badge
+            if rec.status == "obsolete" then
+                badge = "|cffff5555Kann weg! (erledigt)|r"
+            elseif rec.status == "needed" then
+                badge = "|cff33ff66Wird gebraucht|r"
+            elseif rec.status == "active" then
+                badge = "|cffffe066Im Questlog|r"
+            elseif rec.status == "keep" then
+                badge = "|cff66ccffBehalten (Schlüssel)|r"
+            else
+                badge = "|cff9d9d9dSonder-Item|r"
+            end
+            r.right:SetText(badge)
+        end
+    end
+end
+
+local function refreshCheckWindow()
+    if not checkFrame or not checkFrame:IsShown() then return end
+    if not ns.ScanBagQuestItems then return end
+
+    local list, obsoleteCount = ns.ScanBagQuestItems()
+    bagRowsData = list or {}
+    if bagHeaderText then
+        if #bagRowsData == 0 then
+            bagHeaderText:SetText("Quest-Items in deinen Taschen: |cff33ff66Keine gefunden|r")
+        elseif obsoleteCount > 0 then
+            bagHeaderText:SetText(string.format("Quest-Items in deinen Taschen: |cffffffff%d|r  ·  |cffff5555%d können weg (Quest erledigt)|r", #bagRowsData, obsoleteCount))
+        else
+            bagHeaderText:SetText(string.format("Quest-Items in deinen Taschen: |cffffffff%d|r  ·  |cff33ff66Alle noch benötigt / aktiv|r", #bagRowsData))
+        end
+    end
+    updateBagRows()
+end
+
+ns.RefreshCheckWindow = refreshCheckWindow
+
 local function buildCheckWindow()
     if checkFrame then return end
 
     checkFrame = CreateFrame("Frame", "DinoQuestfortschrittCheckFrame", UIParent, BACKDROP)
     checkFrame:SetSize(CHECK_W, CHECK_H)
-    checkFrame:SetPoint("CENTER", 0, 20)
+    checkFrame:SetPoint("CENTER", 0, 10)
     checkFrame:SetFrameStrata("FULLSCREEN_DIALOG")
     checkFrame:EnableMouse(true)
     checkFrame:SetMovable(true)
@@ -1773,6 +1892,7 @@ local function buildCheckWindow()
     checkFrame:RegisterForDrag("LeftButton")
     checkFrame:SetScript("OnDragStart", checkFrame.StartMoving)
     checkFrame:SetScript("OnDragStop", checkFrame.StopMovingOrSizing)
+    checkFrame:SetScript("OnShow", refreshCheckWindow)
     setDialogBackdrop(checkFrame)
     tinsert(UISpecialFrames, "DinoQuestfortschrittCheckFrame")
 
@@ -1781,22 +1901,24 @@ local function buildCheckWindow()
 
     local hdr = checkFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     hdr:SetPoint("TOPLEFT", 18, -16)
-    hdr:SetText(ns.CHECK_SMALL .. " Quest direkt beim WoW-Server prüfen")
+    hdr:SetText(ns.CHECK_SMALL .. " Quest-ID & Taschen-Items prüfen")
 
     local sub = checkFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     sub:SetPoint("TOPLEFT", 18, -36)
     sub:SetPoint("RIGHT", -18, 0)
     sub:SetJustifyH("LEFT")
-    sub:SetText("Prüft direkt per Blizzard-API (ohne Questie). Ist die Quest fertig, wird sie automatisch abgehakt.")
+    sub:SetText("Direkte Prüfung beim WoW-Server (ohne Questie) + Check deiner Quest-Items in den Taschen.")
 
+    -- Bereich 1: Quest-ID direkt prüfen
     local box = CreateFrame("Frame", nil, checkFrame, BACKDROP)
     box:SetPoint("TOPLEFT", 16, -54)
-    box:SetPoint("BOTTOMRIGHT", -16, 40)
+    box:SetPoint("TOPRIGHT", -16, -54)
+    box:SetHeight(124)
     setBoxBackdrop(box, 0.05, 0.05, 0.07, 0.84, 0.48, 0.46, 0.42)
 
     local idInput = CreateFrame("EditBox", "DinoQFCheckIdInput", box, "InputBoxTemplate")
-    idInput:SetSize(200, 22)
-    idInput:SetPoint("TOPLEFT", 16, -14)
+    idInput:SetSize(220, 22)
+    idInput:SetPoint("TOPLEFT", 16, -12)
     idInput:SetAutoFocus(false)
     local idPh = idInput:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     idPh:SetPoint("LEFT", 4, 0)
@@ -1806,19 +1928,19 @@ local function buildCheckWindow()
     end)
 
     local resBox = CreateFrame("Frame", nil, box, BACKDROP)
-    resBox:SetPoint("TOPLEFT", 10, -44)
+    resBox:SetPoint("TOPLEFT", 10, -40)
     resBox:SetPoint("BOTTOMRIGHT", -10, 10)
     setBoxBackdrop(resBox, 0.03, 0.04, 0.06, 0.85, 0.35, 0.38, 0.45)
 
     local idResText = resBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    idResText:SetPoint("TOPLEFT", 10, -10)
+    idResText:SetPoint("TOPLEFT", 10, -8)
     idResText:SetPoint("RIGHT", -10, 0)
     idResText:SetJustifyH("LEFT")
-    idResText:SetText("|cffccccccKopiere eine Quest-ID (oder einen WoWHead-Link) oben hinein und klicke auf 'Prüfen'.|r")
+    idResText:SetText("|cffccccccKopiere eine Quest-ID (oder WoWHead-Link) hinein und klicke 'Prüfen'.|r")
 
     local lastCheckedId, lastCheckedName = nil, nil
-    local bManual = makeBtn(resBox, "Trotzdem manuell abhaken", 185, 21)
-    bManual:SetPoint("BOTTOMRIGHT", -8, 8)
+    local bManual = makeBtn(resBox, "Trotzdem manuell abhaken", 180, 20)
+    bManual:SetPoint("BOTTOMRIGHT", -6, 6)
     bManual:Hide()
     bManual:SetScript("OnClick", function()
         if not lastCheckedId then return end
@@ -1827,6 +1949,7 @@ local function buildCheckWindow()
             idResText:SetText(string.format("%s '%s' (#%d) wurde %smanuell als erledigt|r abgehakt.",
                 ns.CHECK_SMALL, tostring(lastCheckedName or "Quest"), lastCheckedId, ns.CYAN))
             bManual:Hide()
+            refreshCheckWindow()
         end
     end)
 
@@ -1846,6 +1969,7 @@ local function buildCheckWindow()
         else
             bManual:Hide()
         end
+        refreshCheckWindow()
     end
     idInput:SetScript("OnEnterPressed", runDirectIdCheck)
     idInput:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
@@ -1854,16 +1978,17 @@ local function buildCheckWindow()
     bCheckId:SetPoint("LEFT", idInput, "RIGHT", 8, 0)
     bCheckId:SetScript("OnClick", runDirectIdCheck)
 
-    local bCheckAll = makeBtn(box, "Alle offenen prüfen", 148, 22)
+    local bCheckAll = makeBtn(box, "Alle offenen prüfen", 160, 22)
     bCheckAll:SetPoint("LEFT", bCheckId, "RIGHT", 6, 0)
     bCheckAll:SetScript("OnClick", function()
         bManual:Hide()
         local found = ns.VerifyAllOpenQuestsDirect()
         if found > 0 then
-            idResText:SetText(string.format("%s %s%d bisher offene Quests|r wurden direkt vom WoW-Server als erledigt bestätigt & markiert!", ns.CHECK_SMALL, ns.GREEN, found))
+            idResText:SetText(string.format("%s %s%d bisher offene Quests|r direkt vom WoW-Server bestätigt & markiert!", ns.CHECK_SMALL, ns.GREEN, found))
         else
             idResText:SetText(ns.CHECK_SMALL .. " Alle vom WoW-Server bestätigten Quests dieses Charakters sind bereits erfasst.")
         end
+        refreshCheckWindow()
     end)
     bCheckAll:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -1873,12 +1998,95 @@ local function buildCheckWindow()
     end)
     bCheckAll:SetScript("OnLeave", GameTooltip_Hide)
 
+    -- Bereich 2: Quest-Items in den Taschen prüfen
+    bagHeaderText = checkFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    bagHeaderText:SetPoint("TOPLEFT", 18, -188)
+    bagHeaderText:SetText("Quest-Items in deinen Taschen:")
+
+    local bRescanBags = makeBtn(checkFrame, "Taschen neu scannen", 142, 20)
+    bRescanBags:SetPoint("TOPRIGHT", -16, -184)
+    bRescanBags:SetScript("OnClick", function()
+        resetScroll(bagScroll)
+        refreshCheckWindow()
+    end)
+
+    local bagBox = CreateFrame("Frame", nil, checkFrame, BACKDROP)
+    bagBox:SetPoint("TOPLEFT", 16, -208)
+    bagBox:SetPoint("BOTTOMRIGHT", -16, 36)
+    setBoxBackdrop(bagBox, 0.05, 0.05, 0.07, 0.82, 0.45, 0.45, 0.45)
+
+    bagScroll = CreateFrame("ScrollFrame", "DinoQFBagScroll", bagBox, "FauxScrollFrameTemplate")
+    bagScroll:SetPoint("TOPLEFT", 4, -5)
+    bagScroll:SetPoint("BOTTOMRIGHT", -26, 5)
+    bagScroll:SetScript("OnVerticalScroll", function(self, offset)
+        FauxScrollFrame_OnVerticalScroll(self, offset, BAG_ROW_H, updateBagRows)
+    end)
+
+    for i = 1, BAG_NUM_ROWS do
+        local r = CreateFrame("Button", nil, bagBox)
+        r:SetHeight(BAG_ROW_H)
+        r:SetPoint("TOPLEFT", 8, -6 - (i - 1) * BAG_ROW_H)
+        r:SetPoint("RIGHT", -28, 0)
+        r:RegisterForClicks("LeftButtonUp")
+
+        if i % 2 == 0 then
+            local st = r:CreateTexture(nil, "BACKGROUND")
+            st:SetAllPoints()
+            st:SetColorTexture(1, 1, 1, 0.03)
+        end
+
+        r.obsBg = r:CreateTexture(nil, "BACKGROUND", nil, 2)
+        r.obsBg:SetAllPoints()
+        r.obsBg:SetColorTexture(0.90, 0.20, 0.20, 0.16)
+        r.obsBg:Hide()
+
+        local hl = r:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints()
+        hl:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+        hl:SetBlendMode("ADD")
+        hl:SetAlpha(0.45)
+
+        r.icon = r:CreateTexture(nil, "ARTWORK")
+        r.icon:SetSize(18, 18)
+        r.icon:SetPoint("LEFT", 2, 0)
+        r.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+
+        r.right = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        r.right:SetPoint("RIGHT", -4, 0)
+        r.right:SetWidth(148)
+        r.right:SetJustifyH("RIGHT")
+        if r.right.SetWordWrap then r.right:SetWordWrap(false) end
+
+        r.left = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        r.left:SetPoint("LEFT", r.icon, "RIGHT", 6, 0)
+        r.left:SetPoint("RIGHT", r.right, "LEFT", -6, 0)
+        r.left:SetJustifyH("LEFT")
+        if r.left.SetWordWrap then r.left:SetWordWrap(false) end
+
+        r:SetScript("OnClick", function(self)
+            local rec = self.data
+            if not rec then return end
+            if IsModifiedClick("CHATLINK") then
+                ns.TryInsertItemLink(rec.itemId, rec.name)
+            elseif rec.firstOpenQuest then
+                ns.ShowQuestStartOnMap(rec.firstOpenQuest, ns.GetViewFaction(), false)
+            end
+        end)
+        r:SetScript("OnEnter", function(self)
+            if self.data then showBagItemTooltip(self, self.data) end
+        end)
+        r:SetScript("OnLeave", GameTooltip_Hide)
+
+        bagRowsUI[i] = r
+    end
+
     local macroHint = checkFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    macroHint:SetPoint("BOTTOMLEFT", 18, 16)
+    macroHint:SetPoint("BOTTOMLEFT", 18, 14)
     macroHint:SetPoint("RIGHT", -18, 0)
     macroHint:SetJustifyH("LEFT")
     macroHint:SetText("Makro / Chat:  /dqf check <QuestID>   ·   /dqf <QuestID>   ·   /dqf checkall")
 
+    applyFontSize()
     checkFrame:Hide()
 end
 
@@ -2097,6 +2305,7 @@ function ns.RefreshUI()
     end
 
     refreshDungeonsWindow()
+    refreshCheckWindow()
     refreshDropsWindow()
     refreshSettingsWindow()
 end
@@ -2653,8 +2862,8 @@ local function buildMainWindow()
     openCheckBtn:SetScript("OnClick", function() ns.ToggleCheckWindow() end)
     openCheckBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine("Quest-ID direkt beim WoW-Server prüfen", 1, 0.82, 0)
-        GameTooltip:AddLine("Öffnet ein eigenes Fenster, in das du eine Quest-ID einfügen oder alle offenen Quests direkt per Blizzard-API prüfen kannst.", 1, 1, 1, true)
+        GameTooltip:AddLine("Quest-ID & Taschen-Items prüfen", 1, 0.82, 0)
+        GameTooltip:AddLine("Prüft Quest-IDs direkt beim WoW-Server und zeigt alle Quest-Items in deinen Taschen – inklusive Hinweis, welche Quests schon erledigt sind und welche Items weg können.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     openCheckBtn:SetScript("OnLeave", GameTooltip_Hide)
