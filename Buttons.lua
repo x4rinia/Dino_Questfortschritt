@@ -376,35 +376,27 @@ function ns.SetupMapButtons()
     end)
     b:SetScript("OnLeave", GameTooltip_Hide)
 
-    -- Farbige Gebiets-Prozentanzeige direkt links neben dem Fortschritt-Button
+    -- Farbige Gebiets-Prozentanzeige direkt links neben dem Fortschritt-Button (reine Info-Anzeige, kein Button)
     local bdTpl = BackdropTemplateMixin and "BackdropTemplate" or nil
-    local pctBtn = CreateFrame("Button", "DinoQuestfortschrittMapPctBadge", host, bdTpl)
-    mapPctBadge = pctBtn
-    pctBtn:SetSize(96, 18)
-    pctBtn:RegisterForClicks("LeftButtonUp")
-    if pctBtn.SetBackdrop then
-        pctBtn:SetBackdrop({
+    local pctFrame = CreateFrame("Frame", "DinoQuestfortschrittMapPctBadge", host, bdTpl)
+    mapPctBadge = pctFrame
+    pctFrame:SetSize(96, 18)
+    pctFrame:EnableMouse(true)
+    if pctFrame.SetBackdrop then
+        pctFrame:SetBackdrop({
             bgFile   = "Interface\\Tooltips\\UI-Tooltip-Background",
             edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
             tile = true, tileSize = 12, edgeSize = 10,
             insets = { left = 2, right = 2, top = 2, bottom = 2 },
         })
-        pctBtn:SetBackdropColor(0.06, 0.08, 0.10, 0.92)
-        pctBtn:SetBackdropBorderColor(0.55, 0.55, 0.55, 0.95)
+        pctFrame:SetBackdropColor(0.06, 0.08, 0.10, 0.92)
+        pctFrame:SetBackdropBorderColor(0.55, 0.55, 0.55, 0.95)
     end
-    local pctTxt = pctBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    local pctTxt = pctFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     pctTxt:SetPoint("CENTER", 0, 0)
-    pctBtn.text = pctTxt
+    pctFrame.text = pctTxt
 
-    pctBtn:SetScript("OnClick", function(self)
-        if self.viewedZoneId and ns.JumpToZone then
-            ns.ShowUI("zone")
-            ns.JumpToZone(self.viewedZoneId, true)
-        elseif ns.OpenCurrentZone then
-            ns.OpenCurrentZone()
-        end
-    end)
-    pctBtn:SetScript("OnEnter", function(self)
+    pctFrame:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
         GameTooltip:SetText(tostring(self.tipTitle or "Quest-Fortschritt"), 1, 0.82, 0)
         if self.tipTotal and self.tipTotal > 0 then
@@ -416,10 +408,9 @@ function ns.SetupMapButtons()
                     self.tipDone or 0, self.tipTotal, ns.FormatPercent(self.tipDone or 0, self.tipTotal), miss), 1, 1, 1)
             end
         end
-        GameTooltip:AddLine("Klicken, um dieses Gebiet im Addon zu öffnen.", 0.65, 0.85, 1)
         GameTooltip:Show()
     end)
-    pctBtn:SetScript("OnLeave", GameTooltip_Hide)
+    pctFrame:SetScript("OnLeave", GameTooltip_Hide)
 
     if host.HookScript then
         host:HookScript("OnShow", function()
