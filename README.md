@@ -29,15 +29,15 @@ Dieses Addon benötigt **Questie** (Ordnername: `Questie` / `QuestieDB`).
 ## ✨ Funktionen
 
 - **Gesamtfortschritt (Allianz & Horde getrennt):** Zeigt deinen gesamten Quest-Fortschritt in Prozent für deine Fraktion (angepasst an dein gespieltes Volk).
-- **100%-Gebiets-Check:** Übersicht aller Kontinente, Zonen und Dungeons in WoW Forever – inklusive Anzeige, ob die **100%** erreicht sind und welche Quests noch offen sind.
+- **100%-Gebiets-Check:** Übersicht aller Kontinente, Zonen und Dungeons in WoW Forever – inklusive Sortierung (`A-Z`, `Fast 100%`, `Stufe`), globaler Suche, Ruf-Belohnungen im Tooltip und farbiger Prozentanzeige direkt auf der Weltkarte.
 - **Dungeon-Quests & Karten-Startpunkte:** Eigenes Fenster mit allen Dungeon-Quests (nach Stufe geordnet & live mit Questie abgeglichen) – ein Klick öffnet die Weltkarte und markiert genau, wo die Quest beginnt.
-- **Quest-Drops:** Eigenes Fenster für Quest-Starter-Drops und Sammelgegenstände mit Gegnern, Fundorten und Dropchancen.
-- **Einstellungen:** PvP-Quests optional ausblendbar, Quest-Drops ein-/ausschaltbar und 3 wählbare Schriftgrößen.
+- **Quest-ID & Taschen-Items prüfen:** Direkte Prüfung beliebiger Quest-IDs über die Blizzard-API (auch per Makro `/dqf check <ID>`) sowie automatischer Check deiner Quest-Items in den Taschen, welche Quests schon erledigt sind.
+- **Einstellungen & Charakter-Statistik:** Filter für Raids, Handwerksverfügungen, PvP, Feiertage, Blutsegel und Desolace-Klans, 3 wählbare Schriftgrößen und eine kompakte Fraktions-/Charakter-Statistik.
 
 ---
 
 ## 🎮 Öffnen im Spiel
 
-- **Minimap-Button:** Linksklick öffnet das Hauptfenster, Rechtsklick springt zum aktuellen Gebiet, Strg+Klick öffnet die Dungeon-Quests, Shift+Klick öffnet die Quest-Drops.
-- **Questlog:** Direkt-Button **`Fortschritt`** oben am Questlog.
-- **Chat-Befehle:** `/dqf` (sowie `/dqf dungeons`, `/dqf drops` und `/dqf settings`).
+- **Minimap-Button:** Linksklick öffnet das Hauptfenster, Rechtsklick springt zum aktuellen Gebiet, Strg+Klick öffnet die Dungeon-Quests, Shift+Klick öffnet `Quest prüfen`.
+- **Weltkarte / Questlog:** Farbige Prozent-Anzeige + Direkt-Button **`Fortschritt`** oben in der Kartenleiste.
+- **Chat-Befehle / Makros:** `/dqf`, `/dqf dungeons`, `/dqf check <QuestID>`, `/dqf checkall` und `/dqf settings`.
