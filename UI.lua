@@ -1742,7 +1742,7 @@ local function refreshSettingsWindow()
             list[#list + 1] = string.format("|cffffd100Dungeons:|r |cffffffff%d / %d|r (%s)  ·  |cffffd100Offen:|r %d  ·  |cffffd100Im Questlog:|r %d  ·  |cffffd100Manuell:|r %d",
                 dDone, dTotal, ns.FormatPercent(dDone, dTotal), sum.missing, activeLogCount, manualCount)
         end
-        list[#list + 1] = "|cffd4b475Desolace / Shen'dralas:|r " .. clan
+        list[#list + 1] = "|cffd4b475Desolace:|r " .. clan
 
         -- 2. Erfasste Charaktere dieser Fraktion
         local charLines = {}
@@ -2155,7 +2155,7 @@ local function buildSettingsWindow()
         },
         {
             key   = "bothCentaurClans",
-            label = "Gelkis & Magram beide zählen (Desolace / Shen'dralas)",
+            label = "Gelkis & Magram beide zählen (Desolace)",
             desc  = "Ist diese Option AUS (Standard), prüft das Addon automatisch deinen Ruf und zählt nur deinen gewählten Klan (Gelkis ODER Magram), sodass die Gegenseite nicht einfließt. Aktiviert zählt beide Klans.",
         },
         {
