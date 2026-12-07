@@ -2,7 +2,7 @@
 
 **by X4rinia und Dino** · *Quest-Fortschritt für WoW Forever*
 
-**Dino's Questfortschritt** zeigt dir übersichtlich im Stil eines Erfolgsfensters, wie viel Prozent der Quests du in **WoW Forever** bereits erledigt hast und welche Quests dir in den einzelnen Gebieten noch für die **100%** fehlen.
+**Dino's Questfortschritt** zeigt dir übersichtlich im Stil eines Erfolgsfensters, wie viel Prozent der Quests du in **WoW Forever** bereits erledigt hast und welche Quests dir in den einzelnen Gebieten noch für die **100 %** fehlen – inklusive Übersicht aller bereits abgeschlossenen Quests, Prüfung auf überflüssige Quest-Gegenstände im Inventar, Dungeon-Quests u. v. m.
 
 ![Dino's Questfortschritt Screenshot](screenshot.jpg)
 
