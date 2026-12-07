@@ -946,6 +946,7 @@ function ns.StartScanner()
                                 local objectives  = QueryQuest(qid, "objectives")
                                 local exclusiveTo = QueryQuest(qid, "exclusiveTo")
                                 local breadcrumb  = QueryQuest(qid, "breadcrumbForQuestId")
+                                local parentQuest = QueryQuest(qid, "parentQuest")
                                 local nextInChain = QueryQuest(qid, "nextQuestInChain")
                                 local preSingle   = QueryQuest(qid, "preQuestSingle")
                                 local preGroup    = QueryQuest(qid, "preQuestGroup")
@@ -1017,6 +1018,7 @@ function ns.StartScanner()
                                     starterItemId  = starterItemIds and starterItemIds[1] or nil,
                                     exclusiveTo    = exclusiveTo,
                                     breadcrumbFor  = (breadcrumb and breadcrumb > 0) and breadcrumb or nil,
+                                    parentQuest    = (parentQuest and parentQuest > 0) and parentQuest or nil,
                                     nextInChain    = (nextInChain and nextInChain > 0) and nextInChain or nil,
                                     preSingle      = preSingle,
                                     preGroup       = preGroup,
@@ -1383,7 +1385,8 @@ function ns.GetExtraExclusiveLocks(qid)
     return EXTRA_EXCLUSIVE_LOCKS[qid]
 end
 
--- Prüft inkl. Folgeketten, ob eine Quest durch eine bereits abgeschlossene Alternativ-Entscheidung (exclusiveTo) gesperrt ist
+-- Prüft inkl. Folgeketten, ob eine Quest durch eine bereits abgeschlossene Alternativ-Entscheidung,
+-- einen übersprungenen Breadcrumb (nextQuestInChain / breadcrumbFor) oder eine abgeschlossene Hauptquest (parentQuest) gesperrt ist
 local function isLockedByExclusiveChoice(q, compTable, depth)
     if not q or (depth or 0) > 4 then return false end
     local extraLocks = EXTRA_EXCLUSIVE_LOCKS[q.id]
@@ -1395,12 +1398,27 @@ local function isLockedByExclusiveChoice(q, compTable, depth)
             end
         end
     end
-    if q.breadcrumbFor and compTable[q.breadcrumbFor] then
+    if q.breadcrumbFor and (compTable[q.breadcrumbFor] or (ns.IsBlizzardQuestCompleted and ns.IsBlizzardQuestCompleted(q.breadcrumbFor) == true)) then
         return true
+    end
+    if q.parentQuest and (compTable[q.parentQuest] or (ns.IsBlizzardQuestCompleted and ns.IsBlizzardQuestCompleted(q.parentQuest) == true)) then
+        return true
+    end
+    -- Genau wie Questie selbst (NEXTQUESTINCHAIN_ACTIVE_OR_COMPLETED):
+    -- Ist die Folgequest (oder eine spätere Quest der Reihe) bereits erledigt, ist diese übersprungene Vor-/Alternativquest im Spiel gesperrt!
+    if q.nextInChain then
+        if compTable[q.nextInChain] or (ns.IsBlizzardQuestCompleted and ns.IsBlizzardQuestCompleted(q.nextInChain) == true) then
+            return true
+        end
+        local nq = ns.quests[q.nextInChain]
+        if nq and isLockedByExclusiveChoice(nq, compTable, (depth or 0) + 1) then
+            return true
+        end
     end
     if type(q.exclusiveTo) == "table" then
         for i = 1, #q.exclusiveTo do
-            if compTable[q.exclusiveTo[i]] then
+            local exId = q.exclusiveTo[i]
+            if compTable[exId] or (ns.IsBlizzardQuestCompleted and ns.IsBlizzardQuestCompleted(exId) == true) then
                 return true
             end
         end
