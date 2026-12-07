@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.8.0"
+ns.VERSION = "1.9.0"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 
@@ -155,7 +155,7 @@ local DEFAULTS = {
         hideCraftingWrits    = false, -- Handwerksverfügungen (Craftsman's Writs) ausblenden
         hideBloodsail        = false, -- Blutsegelbukaniere-Quests ausblenden
         bothCentaurClans     = false, -- Gelkis & Magram beide zählen (statt automatischer Ruf-Erkennung)
-        showQuestDrops       = true,  -- Quest-Drops-Button & Extra-Fenster aktivieren
+        showQuestDrops       = false, -- Quest-Drops-Button standardmäßig deaktiviert
         hideRepeatable       = true,  -- Endlos wiederholbare Ruf-/Abgabe-Quests & Dailies ausblenden
         hideEvents           = true,  -- Saisonale Feiertags-/Weltevent-Quests ausblenden
         countExclusiveAsDone = true,  -- Durch Alternativwahl / Folgequest gesperrte Quests für 100% mitzählen
@@ -541,28 +541,34 @@ function ns.CheckQuestCompletedDirect(rawInput, silent)
     if not qid or qid <= 0 then
         local err = "Bitte eine gültige Quest-ID angeben (z. B. 1234)."
         if not silent then ns.Print(err) end
-        return false, "invalid", err
+        return false, "invalid", err, nil, nil
     end
 
     local flagged = isBlizzardQuestFlaggedCompleted(qid)
     if flagged == nil then
         local err = "WoW-API zur direkten Quest-Prüfung nicht verfügbar."
         if not silent then ns.Print(err) end
-        return false, "unavailable", err
+        return false, "unavailable", err, qid, nil
+    end
+
+    local accountFlagged = false
+    if not flagged and C_QuestLog and type(C_QuestLog.IsQuestFlaggedCompletedOnAccount) == "function" then
+        local okA, resA = pcall(C_QuestLog.IsQuestFlaggedCompletedOnAccount, qid)
+        if okA and resA then accountFlagged = true end
     end
 
     local qRec = ns.quests and ns.quests[qid]
     local qName = (qRec and qRec.name) or (C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(qid)) or ("Quest #" .. qid)
     local qLvlTxt = (qRec and qRec.level and qRec.level > 0) and string.format("[%d] ", qRec.level) or ""
 
-    if flagged then
+    if flagged or accountFlagged then
         ns.UpdatePlayerInfo()
         local fac = UnitFactionGroup and UnitFactionGroup("player")
         local newlyAdded = false
         if DinoQuestfortschrittDB and (fac == "Alliance" or fac == "Horde") then
             local charRec = ns.playerKey and DinoQuestfortschrittDB.chars[ns.playerKey]
             local fStore  = DinoQuestfortschrittDB.factions and DinoQuestfortschrittDB.factions[fac]
-            if charRec then
+            if charRec and flagged then
                 charRec.completed = charRec.completed or {}
                 if not charRec.completed[qid] then
                     charRec.completed[qid] = true
@@ -585,25 +591,36 @@ function ns.CheckQuestCompletedDirect(rawInput, silent)
             if ns.RefreshUI then ns.RefreshUI() end
             if ns.UpdateMinimapTooltip then ns.UpdateMinimapTooltip() end
         end
-        local msg = string.format("%s %s%s (#%d): %sERLEDIGT (lt. WoW)|r%s",
-            ns.CHECK_SMALL, qLvlTxt, qName, qid, ns.GREEN,
+        local srcTxt = flagged and "lt. WoW-Server" or "lt. WoW-Account"
+        local msg = string.format("%s %s%s (#%d): %sERLEDIGT (%s)|r%s",
+            ns.CHECK_SMALL, qLvlTxt, qName, qid, ns.GREEN, srcTxt,
             newlyAdded and " - automatisch im Tool als abgeschlossen markiert!" or " (war bereits erfasst)")
         if not silent then ns.Print(msg) end
-        return true, newlyAdded and "added" or "already_done", msg
+        return true, newlyAdded and "added" or "already_done", msg, qid, qName
     end
 
     ns.ScanActiveQuestLog()
     local onLog = isBlizzardQuestOnLog(qid)
+    local extraHint = ""
+    if qRec then
+        local followId = qRec.breadcrumbFor or qRec.nextInChain
+        if followId and isBlizzardQuestFlaggedCompleted(followId) == true then
+            local fq = ns.quests and ns.quests[followId]
+            extraHint = string.format("\n|cffffd100Hinweis:|r Folgequest '%s' (#%d) ist bereits erledigt - deshalb bietet der NPC diese Quest nicht mehr an.",
+                fq and fq.name or ("Quest #" .. followId), followId)
+        end
+    end
+
     local msg
     if onLog then
         msg = string.format("%s %s%s (#%d): %sAktiv im Questlog|r (noch nicht abgegeben)",
             ns.ACTIVE_ICON, qLvlTxt, qName, qid, ns.GOLD)
     else
-        msg = string.format("%s %s%s (#%d): %sNICHT erledigt|r (lt. WoW)",
-            ns.CROSS_SMALL, qLvlTxt, qName, qid, ns.RED)
+        msg = string.format("%s %s%s (#%d): %sNICHT erledigt|r (lt. WoW-Server)%s",
+            ns.CROSS_SMALL, qLvlTxt, qName, qid, ns.RED, extraHint)
     end
-    if not silent then ns.Print(msg) end
-    return false, onLog and "active" or "incomplete", msg
+    if not silent then ns.Print(msg:gsub("\n", " ")) end
+    return false, onLog and "active" or "incomplete", msg, qid, qName
 end
 
 -- Prüft alle aktuell offenen Quests der eigenen Fraktion direkt gegen IsQuestFlaggedCompleted (ohne Questie)

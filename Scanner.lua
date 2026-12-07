@@ -229,13 +229,15 @@ function ns.GetCrossTerritoryKind(zoneTerritory, faction)
     return nil
 end
 
--- Saisonale Feiertage
+-- Saisonale Feiertage & zeitlich begrenzte Weltereignisse
 local HOLIDAY_SORT_IDS = {
     [-21]  = true, -- Schlotternächte
     [-22]  = true, -- Saisonal
     [-41]  = true, -- Tag der Toten
+    [-284] = true, -- Spezial / Feiertags-Events
     [-364] = true, -- Dunkelmond-Jahrmarkt
     [-366] = true, -- Mondfest
+    [-368] = true, -- Invasion der Geißel (Weltereignis)
     [-369] = true, -- Sonnenwendfest
     [-370] = true, -- Braufest
     [-374] = true, -- Nobelgarten
@@ -246,8 +248,8 @@ local HOLIDAY_SORT_IDS = {
     [-404] = true, -- Winterhauchfest
 }
 
--- WoW-Forever-Kategorien (schlank & übersichtlich wie im Erfolgsfenster, OHNE Klassen- & Handwerksquests!)
-local CATEGORY_ORDER = { 1, 2, 8, 9, 10, 13 }
+-- WoW-Forever-Kategorien (schlank & übersichtlich wie im Erfolgsfenster, OHNE Klassen- & Berufsquests!)
+local CATEGORY_ORDER = { 1, 2, 8, 9, 10, 13, 14 }
 
 local CATEGORY_NAMES_DE = {
     [1]  = "Östliche Königreiche",
@@ -255,7 +257,8 @@ local CATEGORY_NAMES_DE = {
     [8]  = "Die Insel Zephras",
     [9]  = "Dungeons & Schlachtzüge",
     [10] = "Schlachtfelder (PvP)",
-    [13] = "Weltereignisse & Spezial",
+    [13] = "Weltereignisse & Feiertage",
+    [14] = "Handwerksverfügungen",
 }
 
 -- Feste Zuordnungen & deutsche Namen für spezielle / neue WoW-Forever-Gebiete
@@ -278,7 +281,7 @@ local FOREVER_ZONE_OVERRIDES = {
     [16606] = { catId = 10, de = "Dunkelspeerinseln",            en = "Darkspear Islands" },
     -- Spezial-Kategorie in Forever
     [-660]  = { catId = 13, de = "Der Hohe Orden",               en = "The High Order" },
-    [16941] = { catId = 13, de = "Handwerksverfügungen",         en = "Craftsman's Writs" },
+    [16941] = { catId = 14, de = "Handwerksverfügungen",         en = "Craftsman's Writs" },
 }
 
 local SPECIAL_ZONE_FALLBACK_DE = {
@@ -951,7 +954,11 @@ function ns.StartScanner()
                                 local faction = classifyQuestFaction(reqRaces, startedBy, finishedBy, zoneId)
                                 local zMeta   = resolveZoneMeta(zoneId)
                                 local centaurClan, isBloodsail = classifyFactionRivalry(reqMinRep, reqMaxRep, repReward)
-                                local isHoliday = isEventQuest or HOLIDAY_SORT_IDS[zoneId] or HOLIDAY_SORT_IDS[zoneOrSort] or false
+                                local isHoliday = isEventQuest
+                                    or HOLIDAY_SORT_IDS[zoneId]
+                                    or HOLIDAY_SORT_IDS[zoneOrSort]
+                                    or (zMeta.catId == 13 and not isWrit)
+                                    or false
 
                                 local isPvP = (tagId == 41)
                                     or (QuestieDB.IsPvPQuest and QuestieDB.IsPvPQuest(qid))

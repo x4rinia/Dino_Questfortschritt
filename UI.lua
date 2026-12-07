@@ -5,13 +5,14 @@ local _, ns = ...
 local W, H = 760, 545
 local DROPS_W, DROPS_H = 620, 470
 local DUNG_W, DUNG_H   = 640, 500
-local SET_W, SET_H     = 505, 625
+local CHECK_W, CHECK_H = 495, 255
+local SET_W, SET_H     = 505, 560
 local BACKDROP = BackdropTemplateMixin and "BackdropTemplate" or nil
 local FONT_SIZES = { [1] = 10, [2] = 12, [3] = 14 }
 
--- Vier getrennte Fenster: Hauptfenster (Erfolge), Dungeon-Quests-Fenster, Quest-Drops-Fenster, Einstellungs-Fenster
-local frame, dungeonsFrame, dropsFrame, settingsFrame
-local topBar, topBarText, topSubText, gesamtBtn, openDungeonsBtn, openDropsBtn, openSettingsBtn, footerText
+-- Getrennte Fenster: Hauptfenster (Erfolge), Dungeon-Quests, Quest prüfen, Quest-Drops (optional per /dqf drops), Einstellungen
+local frame, dungeonsFrame, checkFrame, dropsFrame, settingsFrame
+local topBar, topBarText, topSubText, gesamtBtn, openDungeonsBtn, openCheckBtn, openSettingsBtn, footerText
 local fontButtons = {}
 
 -- Hauptfenster-Elemente
@@ -1694,25 +1695,191 @@ local function refreshSettingsWindow()
     end
 
     if charInfoText then
-        local clan, detected = "Beide Klans aktiv", true
+        local clan = "Beide Klans aktiv"
         if not db.settings.bothCentaurClans and ns.GetActiveCentaurClan then
             local cName, isDet = ns.GetActiveCentaurClan(vf)
             clan = cName .. "klan" .. (isDet and " (per Ruf erkannt)" or " (Standard bis Rufwahl)")
-            detected = isDet
         end
-        local list = {
-            "|cffd4b475Desolace / Shen'dralas:|r " .. clan,
-        }
-        for _, cRec in pairs(db.chars or {}) do
+
+        local list = {}
+        -- 1. Allgemeine Fraktions- & Quest-Statistik
+        if ns.scannerReady then
+            local sum = ns.GetFactionSummary(vf)
+            local dDone, dTotal = 0, 0
+            local comp = ns.GetCompletionTable(vf)
+            for _, dRec in ipairs(ns.dungeons or {}) do
+                for _, q in ipairs(dRec.quests) do
+                    if ns.IsQuestIncludedForFaction(q, vf) then
+                        dTotal = dTotal + 1
+                        if ns.IsStatusDone(ns.GetQuestStatus(q, vf, comp)) then
+                            dDone = dDone + 1
+                        end
+                    end
+                end
+            end
+            local manualCount = 0
+            local fStore = db.factions and db.factions[vf]
+            for _, v in pairs((fStore and fStore.manualCompleted) or {}) do
+                if v then manualCount = manualCount + 1 end
+            end
+            local activeLogCount = 0
+            for _, v in pairs(ns.activeQuestLog or {}) do
+                if v then activeLogCount = activeLogCount + 1 end
+            end
+
+            list[#list + 1] = string.format("|cffffd100Gesamt (%s):|r  |cffffffff%d / %d|r Quests (%s)  ·  |cff33ff66%d / %d|r Gebiete auf 100%%",
+                vf == "Horde" and "Horde" or "Allianz",
+                sum.done, sum.total, ns.FormatPercent(sum.done, sum.total),
+                sum.zonesComplete, sum.zonesTotal)
+            list[#list + 1] = string.format("|cffffd100Dungeons:|r |cffffffff%d / %d|r (%s)  ·  |cffffd100Offen:|r %d  ·  |cffffd100Im Questlog:|r %d  ·  |cffffd100Manuell:|r %d",
+                dDone, dTotal, ns.FormatPercent(dDone, dTotal), sum.missing, activeLogCount, manualCount)
+        end
+        list[#list + 1] = "|cffd4b475Desolace / Shen'dralas:|r " .. clan
+
+        -- 2. Erfasste Charaktere dieser Fraktion
+        local charLines = {}
+        for cKey, cRec in pairs(db.chars or {}) do
             if cRec.faction == vf then
                 local n = 0
                 for _, v in pairs(cRec.completed or {}) do if v then n = n + 1 end end
                 local rcLabel = ((cRec.race and cRec.race ~= "") and (cRec.race .. " ") or "") .. (cRec.class or "")
-                list[#list + 1] = string.format("- %s (Stufe %d %s): %d Quests", cRec.name or "?", cRec.level or 1, rcLabel, n)
+                local isCur = (cKey == ns.playerKey) and " |cff33ff66(aktiv)|r" or ""
+                charLines[#charLines + 1] = string.format("- %s%s (Stufe %d %s): |cffffffff%d|r Quests",
+                    cRec.name or "?", isCur, cRec.level or 1, rcLabel, n)
+            end
+        end
+        if #charLines > 0 then
+            table.sort(charLines)
+            list[#list + 1] = " "
+            for i = 1, math.min(#charLines, 6) do
+                list[#list + 1] = charLines[i]
             end
         end
         charInfoText:SetText(table.concat(list, "\n"))
     end
+end
+
+-- ------------------------------------------------------------------ Extra-Fenster 4: Quest-ID direkt beim WoW-Server prüfen
+local function buildCheckWindow()
+    if checkFrame then return end
+
+    checkFrame = CreateFrame("Frame", "DinoQuestfortschrittCheckFrame", UIParent, BACKDROP)
+    checkFrame:SetSize(CHECK_W, CHECK_H)
+    checkFrame:SetPoint("CENTER", 0, 20)
+    checkFrame:SetFrameStrata("FULLSCREEN_DIALOG")
+    checkFrame:EnableMouse(true)
+    checkFrame:SetMovable(true)
+    checkFrame:SetClampedToScreen(true)
+    checkFrame:RegisterForDrag("LeftButton")
+    checkFrame:SetScript("OnDragStart", checkFrame.StartMoving)
+    checkFrame:SetScript("OnDragStop", checkFrame.StopMovingOrSizing)
+    setDialogBackdrop(checkFrame)
+    tinsert(UISpecialFrames, "DinoQuestfortschrittCheckFrame")
+
+    local closeBtn = CreateFrame("Button", nil, checkFrame, "UIPanelCloseButton")
+    closeBtn:SetPoint("TOPRIGHT", -5, -5)
+
+    local hdr = checkFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    hdr:SetPoint("TOPLEFT", 18, -16)
+    hdr:SetText(ns.CHECK_SMALL .. " Quest direkt beim WoW-Server prüfen")
+
+    local sub = checkFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    sub:SetPoint("TOPLEFT", 18, -36)
+    sub:SetPoint("RIGHT", -18, 0)
+    sub:SetJustifyH("LEFT")
+    sub:SetText("Prüft direkt per Blizzard-API (ohne Questie). Ist die Quest fertig, wird sie automatisch abgehakt.")
+
+    local box = CreateFrame("Frame", nil, checkFrame, BACKDROP)
+    box:SetPoint("TOPLEFT", 16, -54)
+    box:SetPoint("BOTTOMRIGHT", -16, 40)
+    setBoxBackdrop(box, 0.05, 0.05, 0.07, 0.84, 0.48, 0.46, 0.42)
+
+    local idInput = CreateFrame("EditBox", "DinoQFCheckIdInput", box, "InputBoxTemplate")
+    idInput:SetSize(200, 22)
+    idInput:SetPoint("TOPLEFT", 16, -14)
+    idInput:SetAutoFocus(false)
+    local idPh = idInput:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    idPh:SetPoint("LEFT", 4, 0)
+    idPh:SetText("Quest-ID einfügen (z.B. 1234)")
+    idInput:SetScript("OnTextChanged", function(self)
+        idPh:SetShown((self:GetText() or "") == "")
+    end)
+
+    local resBox = CreateFrame("Frame", nil, box, BACKDROP)
+    resBox:SetPoint("TOPLEFT", 10, -44)
+    resBox:SetPoint("BOTTOMRIGHT", -10, 10)
+    setBoxBackdrop(resBox, 0.03, 0.04, 0.06, 0.85, 0.35, 0.38, 0.45)
+
+    local idResText = resBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    idResText:SetPoint("TOPLEFT", 10, -10)
+    idResText:SetPoint("RIGHT", -10, 0)
+    idResText:SetJustifyH("LEFT")
+    idResText:SetText("|cffccccccKopiere eine Quest-ID (oder einen WoWHead-Link) oben hinein und klicke auf 'Prüfen'.|r")
+
+    local lastCheckedId, lastCheckedName = nil, nil
+    local bManual = makeBtn(resBox, "Trotzdem manuell abhaken", 185, 21)
+    bManual:SetPoint("BOTTOMRIGHT", -8, 8)
+    bManual:Hide()
+    bManual:SetScript("OnClick", function()
+        if not lastCheckedId then return end
+        local nowDone = ns.ToggleManualQuestDone(lastCheckedId, ns.GetViewFaction(), lastCheckedName)
+        if nowDone then
+            idResText:SetText(string.format("%s '%s' (#%d) wurde %smanuell als erledigt|r abgehakt.",
+                ns.CHECK_SMALL, tostring(lastCheckedName or "Quest"), lastCheckedId, ns.CYAN))
+            bManual:Hide()
+        end
+    end)
+
+    local function runDirectIdCheck()
+        local txt = idInput:GetText() or ""
+        idInput:ClearFocus()
+        if txt == "" then
+            idResText:SetText("|cffffaa44Bitte erst eine Quest-ID eingeben oder per Strg+V einfügen.|r")
+            bManual:Hide()
+            return
+        end
+        local isDone, _, msg, qid, qName = ns.CheckQuestCompletedDirect(txt, false)
+        lastCheckedId, lastCheckedName = qid, qName
+        idResText:SetText(msg or "")
+        if (not isDone) and qid and qid > 0 and not ns.IsManualQuestDone(qid, ns.GetViewFaction()) then
+            bManual:Show()
+        else
+            bManual:Hide()
+        end
+    end
+    idInput:SetScript("OnEnterPressed", runDirectIdCheck)
+    idInput:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+
+    local bCheckId = makeBtn(box, "Prüfen", 74, 22)
+    bCheckId:SetPoint("LEFT", idInput, "RIGHT", 8, 0)
+    bCheckId:SetScript("OnClick", runDirectIdCheck)
+
+    local bCheckAll = makeBtn(box, "Alle offenen prüfen", 148, 22)
+    bCheckAll:SetPoint("LEFT", bCheckId, "RIGHT", 6, 0)
+    bCheckAll:SetScript("OnClick", function()
+        bManual:Hide()
+        local found = ns.VerifyAllOpenQuestsDirect()
+        if found > 0 then
+            idResText:SetText(string.format("%s %s%d bisher offene Quests|r wurden direkt vom WoW-Server als erledigt bestätigt & markiert!", ns.CHECK_SMALL, ns.GREEN, found))
+        else
+            idResText:SetText(ns.CHECK_SMALL .. " Alle vom WoW-Server bestätigten Quests dieses Charakters sind bereits erfasst.")
+        end
+    end)
+    bCheckAll:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Alle offenen Quests direkt prüfen", 1, 0.82, 0)
+        GameTooltip:AddLine("Prüft jede noch offene Quest direkt über die Blizzard-API (IsQuestFlaggedCompleted) und hakt erledigte automatisch ab.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    bCheckAll:SetScript("OnLeave", GameTooltip_Hide)
+
+    local macroHint = checkFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    macroHint:SetPoint("BOTTOMLEFT", 18, 16)
+    macroHint:SetPoint("RIGHT", -18, 0)
+    macroHint:SetJustifyH("LEFT")
+    macroHint:SetText("Makro / Chat:  /dqf check <QuestID>   ·   /dqf <QuestID>   ·   /dqf checkall")
+
+    checkFrame:Hide()
 end
 
 local function buildSettingsWindow()
@@ -1784,14 +1951,9 @@ local function buildSettingsWindow()
             desc  = "Ist diese Option AUS (Standard), prüft das Addon automatisch deinen Ruf und zählt nur deinen gewählten Klan (Gelkis ODER Magram), sodass die Gegenseite nicht einfließt. Aktiviert zählt beide Klans.",
         },
         {
-            key   = "showQuestDrops",
-            label = "Quest-Drops-Button & Übersicht aktivieren",
-            desc  = "Zeigt unten den Button für das separate Quest-Drops-Fenster an.",
-        },
-        {
             key   = "hideEvents",
-            label = "Saisonale Feiertags-Quests ausblenden",
-            desc  = "Blendet zeitlich begrenzte Weltevents (Winterhauch, Schlotternächte, Mondfest usw.) aus.",
+            label = "Feiertags- & Weltevent-Quests ausblenden (auch in Gesamtübersicht)",
+            desc  = "Blendet zeitlich begrenzte Feiertage und Weltereignisse (Winterhauch, Schlotternächte, Mondfest, Geißelinvasion usw.) komplett aus - auch aus der Gesamtübersicht.",
         },
         {
             key   = "countExclusiveAsDone",
@@ -1846,86 +2008,17 @@ local function buildSettingsWindow()
     end
 
     local div1 = box:CreateTexture(nil, "ARTWORK")
-    div1:SetPoint("TOPLEFT", 10, y - 2)
-    div1:SetPoint("TOPRIGHT", -10, y - 2)
+    div1:SetPoint("TOPLEFT", 10, y - 4)
+    div1:SetPoint("TOPRIGHT", -10, y - 4)
     div1:SetHeight(1)
     div1:SetColorTexture(1, 0.82, 0, 0.22)
 
-    local idHdr = box:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    idHdr:SetPoint("TOPLEFT", 12, y - 10)
-    idHdr:SetText("Quest-ID direkt beim WoW-Server prüfen (ohne Questie):")
-
-    local idInput = CreateFrame("EditBox", "DinoQFCheckIdInput", box, "InputBoxTemplate")
-    idInput:SetSize(185, 20)
-    idInput:SetPoint("TOPLEFT", 16, y - 28)
-    idInput:SetAutoFocus(false)
-    local idPh = idInput:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    idPh:SetPoint("LEFT", 4, 0)
-    idPh:SetText("Quest-ID einfügen (z.B. 1234)")
-    idInput:SetScript("OnTextChanged", function(self)
-        idPh:SetShown((self:GetText() or "") == "")
-    end)
-
-    local idResText = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    idResText:SetPoint("TOPLEFT", 12, y - 54)
-    idResText:SetPoint("RIGHT", -12, 0)
-    idResText:SetJustifyH("LEFT")
-    idResText:SetText("|cff9d9d9dMakro / Chat: /dqf check <QuestID>  (oder /dqf 1234)|r")
-
-    local function runDirectIdCheck()
-        local txt = idInput:GetText() or ""
-        idInput:ClearFocus()
-        if txt == "" then
-            idResText:SetText("|cffffaa44Bitte erst eine Quest-ID eingeben oder per Strg+V einfügen.|r")
-            return
-        end
-        local _, _, msg = ns.CheckQuestCompletedDirect(txt, false)
-        idResText:SetText(msg or "")
-    end
-    idInput:SetScript("OnEnterPressed", runDirectIdCheck)
-    idInput:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-
-    local bCheckId = makeBtn(box, "Prüfen", 74, 21)
-    bCheckId:SetPoint("LEFT", idInput, "RIGHT", 6, 0)
-    bCheckId:SetScript("OnClick", runDirectIdCheck)
-    bCheckId:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine("Quest-ID direkt prüfen", 1, 0.82, 0)
-        GameTooltip:AddLine("Fragt direkt per WoW-API (IsQuestFlaggedCompleted), ob diese Quest-ID erledigt ist. Falls ja, wird sie sofort automatisch im Addon abgehakt.", 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    bCheckId:SetScript("OnLeave", GameTooltip_Hide)
-
-    local bCheckAll = makeBtn(box, "Alle offenen prüfen", 150, 21)
-    bCheckAll:SetPoint("LEFT", bCheckId, "RIGHT", 6, 0)
-    bCheckAll:SetScript("OnClick", function()
-        local found = ns.VerifyAllOpenQuestsDirect()
-        if found > 0 then
-            idResText:SetText(string.format("%s %s%d bisher offene Quests|r direkt vom WoW-Server bestätigt & markiert!", ns.CHECK_SMALL, ns.GREEN, found))
-        else
-            idResText:SetText(ns.CHECK_SMALL .. " Alle vom WoW-Server bestätigten Quests sind bereits erfasst.")
-        end
-    end)
-    bCheckAll:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine("Alle offenen Quests direkt beim WoW-Server prüfen", 1, 0.82, 0)
-        GameTooltip:AddLine("Prüft jede noch offene Quest direkt über die WoW-API (ohne Questie) und hakt alle bereits erledigten Quests automatisch ab.", 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    bCheckAll:SetScript("OnLeave", GameTooltip_Hide)
-
-    local div2 = box:CreateTexture(nil, "ARTWORK")
-    div2:SetPoint("TOPLEFT", 10, y - 74)
-    div2:SetPoint("TOPRIGHT", -10, y - 74)
-    div2:SetHeight(1)
-    div2:SetColorTexture(1, 0.82, 0, 0.16)
-
-    local cHdr = box:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    cHdr:SetPoint("TOPLEFT", 12, y - 82)
-    cHdr:SetText("Status & Charaktere dieser Fraktion:")
+    local cHdr = box:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    cHdr:SetPoint("TOPLEFT", 12, y - 12)
+    cHdr:SetText("Charakter- & Quest-Statistik:")
 
     charInfoText = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    charInfoText:SetPoint("TOPLEFT", 12, y - 98)
+    charInfoText:SetPoint("TOPLEFT", 12, y - 30)
     charInfoText:SetPoint("RIGHT", -12, 0)
     charInfoText:SetJustifyH("LEFT")
 
@@ -1949,18 +2042,6 @@ function ns.RefreshUI()
     local isHorde = (viewFac == "Horde")
 
     if frame and frame:IsShown() then
-        if openDropsBtn then
-            openDropsBtn:SetShown(db.settings.showQuestDrops and true or false)
-        end
-        if openDungeonsBtn then
-            openDungeonsBtn:ClearAllPoints()
-            if db.settings.showQuestDrops and openDropsBtn then
-                openDungeonsBtn:SetPoint("RIGHT", openDropsBtn, "LEFT", -6, 0)
-            else
-                openDungeonsBtn:SetPoint("RIGHT", openSettingsBtn, "LEFT", -6, 0)
-            end
-        end
-
         if not ns.scannerReady then
             topBar:SetMinMaxValues(0, math.max(1, ns.scanTotal))
             topBar:SetValue(ns.scanProgress)
@@ -2562,17 +2643,24 @@ local function buildMainWindow()
     rightPanels.summary = buildSummaryPanel(rightHost)
     rightPanels.zone    = buildZonePanel(rightHost)
 
-    -- Fußleiste unten mit den 3 Extra-Fenster-Buttons (Dungeon-Quests, Quest-Drops & Einstellungen separat!)
+    -- Fußleiste unten mit 3 Extra-Fenster-Buttons (Dungeon-Quests, Quest prüfen & Einstellungen)
     openSettingsBtn = makeBtn(frame, ns.ICON_GEAR .. " Einstellungen", 126, 22)
     openSettingsBtn:SetPoint("BOTTOMRIGHT", -16, 14)
     openSettingsBtn:SetScript("OnClick", function() ns.ToggleSettingsWindow() end)
 
-    openDropsBtn = makeBtn(frame, ns.ICON_DROPS .. " Quest-Drops", 120, 22)
-    openDropsBtn:SetPoint("RIGHT", openSettingsBtn, "LEFT", -6, 0)
-    openDropsBtn:SetScript("OnClick", function() ns.ToggleDropsWindow() end)
+    openCheckBtn = makeBtn(frame, ns.CHECK_SMALL .. " Quest prüfen", 118, 22)
+    openCheckBtn:SetPoint("RIGHT", openSettingsBtn, "LEFT", -6, 0)
+    openCheckBtn:SetScript("OnClick", function() ns.ToggleCheckWindow() end)
+    openCheckBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Quest-ID direkt beim WoW-Server prüfen", 1, 0.82, 0)
+        GameTooltip:AddLine("Öffnet ein eigenes Fenster, in das du eine Quest-ID einfügen oder alle offenen Quests direkt per Blizzard-API prüfen kannst.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    openCheckBtn:SetScript("OnLeave", GameTooltip_Hide)
 
     openDungeonsBtn = makeBtn(frame, ns.ICON_DUNGEON .. " Dungeon-Quests", 136, 22)
-    openDungeonsBtn:SetPoint("RIGHT", openDropsBtn, "LEFT", -6, 0)
+    openDungeonsBtn:SetPoint("RIGHT", openCheckBtn, "LEFT", -6, 0)
     openDungeonsBtn:SetScript("OnClick", function() ns.ToggleDungeonsWindow() end)
     openDungeonsBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -2595,6 +2683,7 @@ end
 function ns.IsUIShown()
     return (frame and frame:IsShown())
         or (dungeonsFrame and dungeonsFrame:IsShown())
+        or (checkFrame and checkFrame:IsShown())
         or (dropsFrame and dropsFrame:IsShown())
         or (settingsFrame and settingsFrame:IsShown())
 end
@@ -2672,6 +2761,22 @@ function ns.ShowDungeonsWindow()
     refreshDungeonsWindow()
 end
 
+function ns.ToggleCheckWindow()
+    if not DinoQuestfortschrittDB then return end
+    if not checkFrame then buildCheckWindow() end
+    if checkFrame:IsShown() then
+        checkFrame:Hide()
+    else
+        checkFrame:Show()
+    end
+end
+
+function ns.ShowCheckWindow()
+    if not DinoQuestfortschrittDB then return end
+    if not checkFrame then buildCheckWindow() end
+    checkFrame:Show()
+end
+
 function ns.ToggleDropsWindow()
     if not DinoQuestfortschrittDB then return end
     if not dropsFrame then buildDropsWindow() end
@@ -2714,6 +2819,9 @@ function ns.ToggleUI(target)
     if target == "dungeons" then
         ns.ShowDungeonsWindow()
         return
+    elseif target == "check" then
+        ns.ShowCheckWindow()
+        return
     elseif target == "drops" then
         ns.ShowDropsWindow()
         return
@@ -2737,6 +2845,9 @@ function ns.ShowUI(target)
     if not DinoQuestfortschrittDB then return end
     if target == "dungeons" then
         ns.ShowDungeonsWindow()
+        return
+    elseif target == "check" then
+        ns.ShowCheckWindow()
         return
     elseif target == "drops" then
         ns.ShowDropsWindow()

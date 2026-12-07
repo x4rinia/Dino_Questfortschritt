@@ -68,7 +68,7 @@ local function showMinimapTooltip(owner)
     GameTooltip:AddDoubleLine("Linksklick", "Erfolgsfenster öffnen / schließen", 1, 0.82, 0, 1, 1, 1)
     GameTooltip:AddDoubleLine("Rechtsklick", "Aktuelles Gebiet prüfen", 1, 0.82, 0, 1, 1, 1)
     GameTooltip:AddDoubleLine("Strg + Klick", "Dungeon-Quests öffnen", 1, 0.82, 0, 1, 1, 1)
-    GameTooltip:AddDoubleLine("Shift + Klick", "Quest-Drops öffnen", 1, 0.82, 0, 1, 1, 1)
+    GameTooltip:AddDoubleLine("Shift + Klick", "Quest-ID prüfen öffnen", 1, 0.82, 0, 1, 1, 1)
     GameTooltip:Show()
 end
 
@@ -130,7 +130,8 @@ function ns.SetupMinimapButton()
         if self.dragging then return end
         if IsControlKeyDown() then
             ns.ShowUI("dungeons")
-        elseif IsShiftKeyDown() and DinoQuestfortschrittDB and DinoQuestfortschrittDB.settings.showQuestDrops then
+        elseif IsShiftKeyDown() then
+            ns.ShowUI("check")
             ns.ShowUI("drops")
         elseif button == "RightButton" then
             if ns.OpenCurrentZone then ns.OpenCurrentZone() else ns.ShowUI("zone") end
@@ -340,7 +341,7 @@ SlashCmdList["DINOQUESTFORTSCHRITT"] = function(msg)
             ns.Print("Verwendung: /dqf check <QuestID>  (z. B. /dqf check 1234 oder /dqf 1234)")
         end
     elseif cmd == "check" or cmd == "test" or cmd == "id" or cmd == "pruefen" or cmd == "prufen" then
-        ns.Print("Verwendung im Chat oder Makro: /dqf check <QuestID> (z. B. /dqf 1234) oder /dqf checkall")
+        ns.ShowUI("check")
     elseif cmd == "sync" then
         local added = ns.SyncCompletedQuests()
         ns.InvalidateStats()
