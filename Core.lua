@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.10.3"
+ns.VERSION = "1.11.0"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 
@@ -480,6 +480,30 @@ function ns.IsManualQuestDone(questId, faction)
     return (fStore and fStore.manualCompleted and fStore.manualCompleted[questId]) and true or false
 end
 
+local function syncQuestieHiddenState(questId, hideInQuestie)
+    if not questId or not QuestieLoader or type(QuestieLoader.ImportModule) ~= "function" then return end
+    local ok, QuestieQuest = pcall(QuestieLoader.ImportModule, QuestieLoader, "QuestieQuest")
+    if not ok or not QuestieQuest then return end
+    if hideInQuestie and type(QuestieQuest.HideQuest) == "function" then
+        pcall(QuestieQuest.HideQuest, QuestieQuest, questId)
+    elseif (not hideInQuestie) and type(QuestieQuest.UnhideQuest) == "function" then
+        pcall(QuestieQuest.UnhideQuest, QuestieQuest, questId)
+    end
+end
+
+function ns.SyncAllManualHiddenToQuestie()
+    if not DinoQuestfortschrittDB or not Questie or not Questie.db or not Questie.db.char then return end
+    local fac = ns.playerFaction
+    local fStore = DinoQuestfortschrittDB.factions and DinoQuestfortschrittDB.factions[fac]
+    if not fStore or type(fStore.manualCompleted) ~= "table" then return end
+    local hidden = Questie.db.char.hidden
+    for qid, isManual in pairs(fStore.manualCompleted) do
+        if isManual and (not hidden or not hidden[qid]) then
+            syncQuestieHiddenState(qid, true)
+        end
+    end
+end
+
 function ns.ToggleManualQuestDone(questId, faction, questName)
     local db = DinoQuestfortschrittDB
     if not db or not questId then return false end
@@ -497,11 +521,17 @@ function ns.ToggleManualQuestDone(questId, faction, questName)
     if fStore.manualCompleted[questId] then
         fStore.manualCompleted[questId] = nil
         nowDone = false
-        ns.Print(string.format("Manuelles Häkchen für '%s' (#%d) entfernt.", tostring(questName or "Quest"), questId))
+        if faction == ns.playerFaction then
+            syncQuestieHiddenState(questId, false)
+        end
+        ns.Print(string.format("Manuelles Häkchen für '%s' (#%d) entfernt (in Questie wieder eingeblendet).", tostring(questName or "Quest"), questId))
     else
         fStore.manualCompleted[questId] = true
         nowDone = true
-        ns.Print(string.format("'%s' (#%d) manuell als erledigt abgehakt.", tostring(questName or "Quest"), questId))
+        if faction == ns.playerFaction then
+            syncQuestieHiddenState(questId, true)
+        end
+        ns.Print(string.format("'%s' (#%d) manuell als erledigt abgehakt (und in Questie ausgeblendet).", tostring(questName or "Quest"), questId))
     end
     if ns.InvalidateStats then ns.InvalidateStats() end
     if ns.RefreshUI then ns.RefreshUI() end
@@ -752,6 +782,7 @@ local function hookQuestieWhenAvailable()
         Questie.API.RegisterOnReady(function()
             ns.UpdatePlayerInfo()
             ns.SyncCompletedQuests()
+            ns.SyncAllManualHiddenToQuestie()
             if ns.StartScanner then
                 ns.StartScanner()
             end

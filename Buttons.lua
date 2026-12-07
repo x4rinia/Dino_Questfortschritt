@@ -1,7 +1,7 @@
 -- Dino_Questfortschritt · Minimap-Button (Türkis-Dino), Questlog-Button & Slash-Befehle
 local _, ns = ...
 
-local miniBtn, questLogBtn
+local miniBtn, questLogBtn, mapPctBadge
 
 local function minimapShape()
     if GetMinimapShape then
@@ -230,6 +230,94 @@ local function anchorAndRaiseMapButton()
     else
         questLogBtn:SetPoint("TOPRIGHT", activeBorder, "TOPRIGHT", -52, -3)
     end
+
+    if mapPctBadge then
+        mapPctBadge:SetFrameStrata(strata)
+        mapPctBadge:SetFrameLevel(math.min(9900, topLevel + 25))
+        mapPctBadge:ClearAllPoints()
+        mapPctBadge:SetPoint("RIGHT", questLogBtn, "LEFT", -5, 0)
+    end
+end
+
+-- Farb-Schema für die Gebiets-Prozentanzeige direkt auf der Weltkarte (Grün bei 100%, abgestuft für x%)
+local function getProgressColors(done, total)
+    if not total or total <= 0 then
+        return "|cffaaaaaa", 0.45, 0.45, 0.45, 0.06, 0.07, 0.09
+    end
+    if done >= total then
+        return "|cff33ff66", 0.22, 0.92, 0.38, 0.05, 0.18, 0.07
+    end
+    local pct = (done * 100) / total
+    if pct >= 75 then
+        return "|cffb8ff4d", 0.65, 0.88, 0.25, 0.10, 0.14, 0.04
+    elseif pct >= 40 then
+        return "|cffffd100", 0.90, 0.72, 0.20, 0.14, 0.11, 0.03
+    elseif pct > 0 then
+        return "|cffff944d", 0.90, 0.50, 0.22, 0.15, 0.08, 0.03
+    else
+        return "|cffff6666", 0.82, 0.30, 0.30, 0.14, 0.05, 0.05
+    end
+end
+
+function ns.UpdateMapProgressBadge()
+    if not mapPctBadge then return end
+    local show = DinoQuestfortschrittDB and DinoQuestfortschrittDB.settings and DinoQuestfortschrittDB.settings.showMapButton
+    if not show or not WorldMapFrame or not WorldMapFrame:IsShown() then
+        mapPctBadge:Hide()
+        return
+    end
+    if not ns.scannerReady then
+        mapPctBadge:Hide()
+        return
+    end
+
+    local vf = ns.GetViewFaction()
+    local summary = ns.GetFactionSummary(vf)
+    if not summary then
+        mapPctBadge:Hide()
+        return
+    end
+
+    local mapId = (type(WorldMapFrame.GetMapID) == "function") and WorldMapFrame:GetMapID() or nil
+    local zId = mapId and ns.GetZoneIdForUiMap and ns.GetZoneIdForUiMap(mapId) or nil
+    local zs  = zId and summary.byZone and summary.byZone[zId] or nil
+
+    local done, total, labelText, tipTitle
+    if zs and zs.total > 0 then
+        done, total = zs.done, zs.total
+        local zRec = ns.zones and ns.zones[zId]
+        tipTitle = (zRec and zRec.name) or "Aktuelle Karte"
+        mapPctBadge.viewedZoneId = zId
+        local hex, br, bg, bb, fr, fg, fb = getProgressColors(done, total)
+        if done >= total then
+            labelText = string.format("%s %s100%%|r |cffaaaaaa(%d/%d)|r", ns.CHECK_SMALL, hex, done, total)
+        else
+            labelText = string.format("%s%s|r |cffaaaaaa(%d/%d)|r", hex, ns.FormatPercent(done, total), done, total)
+        end
+        if mapPctBadge.SetBackdropColor then
+            mapPctBadge:SetBackdropColor(fr, fg, fb, 0.92)
+            mapPctBadge:SetBackdropBorderColor(br, bg, bb, 0.95)
+        end
+    else
+        -- Auf Kontinent-/Weltkarte: Gesamtfortschritt der Fraktion anzeigen
+        done, total = summary.done, summary.total
+        tipTitle = "Gesamt (" .. (vf == "Horde" and "Horde" or "Allianz") .. ")"
+        mapPctBadge.viewedZoneId = nil
+        local hex, br, bg, bb, fr, fg, fb = getProgressColors(done, total)
+        labelText = string.format("Gesamt: %s%s|r", hex, ns.FormatPercent(done, total))
+        if mapPctBadge.SetBackdropColor then
+            mapPctBadge:SetBackdropColor(fr, fg, fb, 0.92)
+            mapPctBadge:SetBackdropBorderColor(br, bg, bb, 0.95)
+        end
+    end
+
+    mapPctBadge.tipTitle = tipTitle
+    mapPctBadge.tipDone  = done
+    mapPctBadge.tipTotal = total
+    mapPctBadge.text:SetText(labelText)
+    local w = math.max(76, math.min(155, (mapPctBadge.text:GetStringWidth() or 70) + 18))
+    mapPctBadge:SetWidth(w)
+    mapPctBadge:Show()
 end
 
 function ns.UpdateMapButtons()
@@ -238,6 +326,9 @@ function ns.UpdateMapButtons()
     questLogBtn:SetShown(show and true or false)
     if show then
         anchorAndRaiseMapButton()
+        ns.UpdateMapProgressBadge()
+    elseif mapPctBadge then
+        mapPctBadge:Hide()
     end
 end
 
@@ -285,14 +376,69 @@ function ns.SetupMapButtons()
     end)
     b:SetScript("OnLeave", GameTooltip_Hide)
 
+    -- Farbige Gebiets-Prozentanzeige direkt links neben dem Fortschritt-Button
+    local bdTpl = BackdropTemplateMixin and "BackdropTemplate" or nil
+    local pctBtn = CreateFrame("Button", "DinoQuestfortschrittMapPctBadge", host, bdTpl)
+    mapPctBadge = pctBtn
+    pctBtn:SetSize(96, 18)
+    pctBtn:RegisterForClicks("LeftButtonUp")
+    if pctBtn.SetBackdrop then
+        pctBtn:SetBackdrop({
+            bgFile   = "Interface\\Tooltips\\UI-Tooltip-Background",
+            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+            tile = true, tileSize = 12, edgeSize = 10,
+            insets = { left = 2, right = 2, top = 2, bottom = 2 },
+        })
+        pctBtn:SetBackdropColor(0.06, 0.08, 0.10, 0.92)
+        pctBtn:SetBackdropBorderColor(0.55, 0.55, 0.55, 0.95)
+    end
+    local pctTxt = pctBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    pctTxt:SetPoint("CENTER", 0, 0)
+    pctBtn.text = pctTxt
+
+    pctBtn:SetScript("OnClick", function(self)
+        if self.viewedZoneId and ns.JumpToZone then
+            ns.ShowUI("zone")
+            ns.JumpToZone(self.viewedZoneId, true)
+        elseif ns.OpenCurrentZone then
+            ns.OpenCurrentZone()
+        end
+    end)
+    pctBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
+        GameTooltip:SetText(tostring(self.tipTitle or "Quest-Fortschritt"), 1, 0.82, 0)
+        if self.tipTotal and self.tipTotal > 0 then
+            local miss = math.max(0, self.tipTotal - (self.tipDone or 0))
+            if miss == 0 then
+                GameTooltip:AddLine(string.format("|cff33ff66100%% abgeschlossen! (%d / %d Quests)|r", self.tipDone or 0, self.tipTotal), 1, 1, 1)
+            else
+                GameTooltip:AddLine(string.format("%d / %d Quests erledigt (%s) · Noch %d offen",
+                    self.tipDone or 0, self.tipTotal, ns.FormatPercent(self.tipDone or 0, self.tipTotal), miss), 1, 1, 1)
+            end
+        end
+        GameTooltip:AddLine("Klicken, um dieses Gebiet im Addon zu öffnen.", 0.65, 0.85, 1)
+        GameTooltip:Show()
+    end)
+    pctBtn:SetScript("OnLeave", GameTooltip_Hide)
+
     if host.HookScript then
         host:HookScript("OnShow", function()
             anchorAndRaiseMapButton()
             ns.UpdateMapButtons()
         end)
     end
-    if WorldMapFrame and hooksecurefunc and type(WorldMapFrame.SynchronizeDisplayState) == "function" then
-        pcall(hooksecurefunc, WorldMapFrame, "SynchronizeDisplayState", anchorAndRaiseMapButton)
+    if WorldMapFrame and hooksecurefunc then
+        if type(WorldMapFrame.SynchronizeDisplayState) == "function" then
+            pcall(hooksecurefunc, WorldMapFrame, "SynchronizeDisplayState", function()
+                anchorAndRaiseMapButton()
+                ns.UpdateMapProgressBadge()
+            end)
+        end
+        if type(WorldMapFrame.OnMapChanged) == "function" then
+            pcall(hooksecurefunc, WorldMapFrame, "OnMapChanged", function()
+                ns.UpdateMapProgressBadge()
+            end)
+        end
     end
 
     anchorAndRaiseMapButton()

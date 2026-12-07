@@ -484,6 +484,17 @@ local function getNpcZoneCached(npcId)
     return z
 end
 
+function ns.GetZoneIdForUiMap(uiMapId)
+    if not uiMapId or not ZoneDB or not ZoneDB.GetAreaIdByUiMapId then return nil end
+    local ok, z = pcall(ZoneDB.GetAreaIdByUiMapId, ZoneDB, uiMapId)
+    if ok and z and z > 0 then
+        local pz = ZoneDB.GetParentZoneId and ZoneDB:GetParentZoneId(z)
+        z = (pz and pz > 0) and pz or z
+        if ns.zones[z] then return z end
+    end
+    return nil
+end
+
 function ns.GetPlayerZoneId()
     if QuestiePlayer and QuestiePlayer.GetCurrentZoneId then
         local ok, z = pcall(QuestiePlayer.GetCurrentZoneId, QuestiePlayer)
@@ -986,6 +997,7 @@ function ns.StartScanner()
                                 local starterNpcId   = (type(startedBy) == "table" and type(startedBy[1]) == "table" and startedBy[1][1]) or nil
                                 local starterObjId   = (type(startedBy) == "table" and type(startedBy[2]) == "table" and startedBy[2][1]) or nil
                                 local starterItemIds = (type(startedBy) == "table" and type(startedBy[3]) == "table" and #startedBy[3] > 0) and startedBy[3] or nil
+                                local finishedObjId  = (type(finishedBy) == "table" and type(finishedBy[2]) == "table" and finishedBy[2][1]) or nil
 
                                 local qRec = {
                                     id             = qid,
@@ -1016,6 +1028,7 @@ function ns.StartScanner()
                                     starterNpcId   = starterNpcId,
                                     starterObjId   = starterObjId,
                                     starterItemId  = starterItemIds and starterItemIds[1] or nil,
+                                    finishedObjId  = finishedObjId,
                                     exclusiveTo    = exclusiveTo,
                                     breadcrumbFor  = (breadcrumb and breadcrumb > 0) and breadcrumb or nil,
                                     parentQuest    = (parentQuest and parentQuest > 0) and parentQuest or nil,
@@ -1420,6 +1433,24 @@ local function isLockedByExclusiveChoice(q, compTable, depth)
             local exId = q.exclusiveTo[i]
             if compTable[exId] or (ns.IsBlizzardQuestCompleted and ns.IsBlizzardQuestCompleted(exId) == true) then
                 return true
+            end
+        end
+    end
+    -- Objekt-Ketten-Prüfung (wie z. B. "Kristall in den Bergen" #635 -> Abgabe am Objekt "Splitter von Myzrael", das auch "[50+] Beschwören der Prinzessin" beendet):
+    -- Ist eine Item-Startquest ohne Folgequest an einem Objekt abzugeben, dessen höherrangige Kettenquest bereits abgeschlossen ist, zählt sie als erledigt!
+    if q.starterItemId and q.finishedObjId and not q.nextInChain and QuestieDB and QuestieDB.QueryObjectSingle then
+        local objEnds = QuestieDB.QueryObjectSingle(q.finishedObjId, "questEnds")
+        if type(objEnds) == "table" then
+            for i = 1, #objEnds do
+                local otherId = objEnds[i]
+                if otherId ~= q.id then
+                    local oq = ns.quests[otherId]
+                    if oq and (oq.level or 0) >= ((q.level or 0) + 5) then
+                        if compTable[otherId] or (ns.IsBlizzardQuestCompleted and ns.IsBlizzardQuestCompleted(otherId) == true) then
+                            return true
+                        end
+                    end
+                end
             end
         end
     end

@@ -2308,6 +2308,7 @@ function ns.RefreshUI()
     refreshCheckWindow()
     refreshDropsWindow()
     refreshSettingsWindow()
+    if ns.UpdateMapProgressBadge then ns.UpdateMapProgressBadge() end
 end
 
 -- ------------------------------------------------------------------ Hauptfenster aufbauen
