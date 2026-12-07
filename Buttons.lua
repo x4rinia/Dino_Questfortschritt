@@ -304,7 +304,8 @@ SLASH_DINOQUESTFORTSCHRITT2 = "/dinoquest"
 SLASH_DINOQUESTFORTSCHRITT3 = "/questfortschritt"
 
 SlashCmdList["DINOQUESTFORTSCHRITT"] = function(msg)
-    local cmd = ns.norm(msg or "")
+    local raw = tostring(msg or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    local cmd = ns.norm(raw)
     if cmd == "dungeons" or cmd == "dungeon" or cmd == "ini" or cmd == "inis" then
         ns.ShowUI("dungeons")
     elseif cmd == "drops" or cmd == "drop" then
@@ -327,6 +328,19 @@ SlashCmdList["DINOQUESTFORTSCHRITT"] = function(msg)
             ns.RefreshUI()
             ns.Print("PvP-Quests ausblenden: " .. (DinoQuestfortschrittDB.settings.hidePvP and "AKTIV" or "INAKTIV"))
         end
+    elseif cmd == "checkall" or cmd == "verify" or cmd == "pruefenalle" or cmd == "allepruefen" then
+        ns.VerifyAllOpenQuestsDirect()
+    elseif cmd:find("^check%s+") or cmd:find("^test%s+") or cmd:find("^id%s+") or cmd:find("^pruefen%s+") or cmd:find("^prufen%s+") or cmd:find("^%d+$") then
+        local count = 0
+        for idStr in raw:gmatch("%d+") do
+            ns.CheckQuestCompletedDirect(tonumber(idStr))
+            count = count + 1
+        end
+        if count == 0 then
+            ns.Print("Verwendung: /dqf check <QuestID>  (z. B. /dqf check 1234 oder /dqf 1234)")
+        end
+    elseif cmd == "check" or cmd == "test" or cmd == "id" or cmd == "pruefen" or cmd == "prufen" then
+        ns.Print("Verwendung im Chat oder Makro: /dqf check <QuestID> (z. B. /dqf 1234) oder /dqf checkall")
     elseif cmd == "sync" then
         local added = ns.SyncCompletedQuests()
         ns.InvalidateStats()

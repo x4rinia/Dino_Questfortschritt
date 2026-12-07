@@ -5,7 +5,7 @@ local _, ns = ...
 local W, H = 760, 545
 local DROPS_W, DROPS_H = 620, 470
 local DUNG_W, DUNG_H   = 640, 500
-local SET_W, SET_H     = 505, 542
+local SET_W, SET_H     = 505, 625
 local BACKDROP = BackdropTemplateMixin and "BackdropTemplate" or nil
 local FONT_SIZES = { [1] = 10, [2] = 12, [3] = 14 }
 
@@ -1845,12 +1845,87 @@ local function buildSettingsWindow()
         y = y - 24
     end
 
+    local div1 = box:CreateTexture(nil, "ARTWORK")
+    div1:SetPoint("TOPLEFT", 10, y - 2)
+    div1:SetPoint("TOPRIGHT", -10, y - 2)
+    div1:SetHeight(1)
+    div1:SetColorTexture(1, 0.82, 0, 0.22)
+
+    local idHdr = box:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    idHdr:SetPoint("TOPLEFT", 12, y - 10)
+    idHdr:SetText("Quest-ID direkt beim WoW-Server prüfen (ohne Questie):")
+
+    local idInput = CreateFrame("EditBox", "DinoQFCheckIdInput", box, "InputBoxTemplate")
+    idInput:SetSize(185, 20)
+    idInput:SetPoint("TOPLEFT", 16, y - 28)
+    idInput:SetAutoFocus(false)
+    local idPh = idInput:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    idPh:SetPoint("LEFT", 4, 0)
+    idPh:SetText("Quest-ID einfügen (z.B. 1234)")
+    idInput:SetScript("OnTextChanged", function(self)
+        idPh:SetShown((self:GetText() or "") == "")
+    end)
+
+    local idResText = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    idResText:SetPoint("TOPLEFT", 12, y - 54)
+    idResText:SetPoint("RIGHT", -12, 0)
+    idResText:SetJustifyH("LEFT")
+    idResText:SetText("|cff9d9d9dMakro / Chat: /dqf check <QuestID>  (oder /dqf 1234)|r")
+
+    local function runDirectIdCheck()
+        local txt = idInput:GetText() or ""
+        idInput:ClearFocus()
+        if txt == "" then
+            idResText:SetText("|cffffaa44Bitte erst eine Quest-ID eingeben oder per Strg+V einfügen.|r")
+            return
+        end
+        local _, _, msg = ns.CheckQuestCompletedDirect(txt, false)
+        idResText:SetText(msg or "")
+    end
+    idInput:SetScript("OnEnterPressed", runDirectIdCheck)
+    idInput:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+
+    local bCheckId = makeBtn(box, "Prüfen", 74, 21)
+    bCheckId:SetPoint("LEFT", idInput, "RIGHT", 6, 0)
+    bCheckId:SetScript("OnClick", runDirectIdCheck)
+    bCheckId:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Quest-ID direkt prüfen", 1, 0.82, 0)
+        GameTooltip:AddLine("Fragt direkt per WoW-API (IsQuestFlaggedCompleted), ob diese Quest-ID erledigt ist. Falls ja, wird sie sofort automatisch im Addon abgehakt.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    bCheckId:SetScript("OnLeave", GameTooltip_Hide)
+
+    local bCheckAll = makeBtn(box, "Alle offenen prüfen", 150, 21)
+    bCheckAll:SetPoint("LEFT", bCheckId, "RIGHT", 6, 0)
+    bCheckAll:SetScript("OnClick", function()
+        local found = ns.VerifyAllOpenQuestsDirect()
+        if found > 0 then
+            idResText:SetText(string.format("%s %s%d bisher offene Quests|r direkt vom WoW-Server bestätigt & markiert!", ns.CHECK_SMALL, ns.GREEN, found))
+        else
+            idResText:SetText(ns.CHECK_SMALL .. " Alle vom WoW-Server bestätigten Quests sind bereits erfasst.")
+        end
+    end)
+    bCheckAll:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Alle offenen Quests direkt beim WoW-Server prüfen", 1, 0.82, 0)
+        GameTooltip:AddLine("Prüft jede noch offene Quest direkt über die WoW-API (ohne Questie) und hakt alle bereits erledigten Quests automatisch ab.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    bCheckAll:SetScript("OnLeave", GameTooltip_Hide)
+
+    local div2 = box:CreateTexture(nil, "ARTWORK")
+    div2:SetPoint("TOPLEFT", 10, y - 74)
+    div2:SetPoint("TOPRIGHT", -10, y - 74)
+    div2:SetHeight(1)
+    div2:SetColorTexture(1, 0.82, 0, 0.16)
+
     local cHdr = box:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    cHdr:SetPoint("TOPLEFT", 12, y - 6)
+    cHdr:SetPoint("TOPLEFT", 12, y - 82)
     cHdr:SetText("Status & Charaktere dieser Fraktion:")
 
     charInfoText = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    charInfoText:SetPoint("TOPLEFT", 12, y - 22)
+    charInfoText:SetPoint("TOPLEFT", 12, y - 98)
     charInfoText:SetPoint("RIGHT", -12, 0)
     charInfoText:SetJustifyH("LEFT")
 

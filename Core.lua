@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.7.0"
+ns.VERSION = "1.8.0"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 
@@ -507,6 +507,143 @@ function ns.ToggleManualQuestDone(questId, faction, questName)
     if ns.RefreshUI then ns.RefreshUI() end
     if ns.UpdateMinimapTooltip then ns.UpdateMinimapTooltip() end
     return nowDone
+end
+
+-- Direkte Abfrage beim WoW-Client/Server (OHNE Questie!), ob eine Quest-ID abgeschlossen ist
+local function isBlizzardQuestFlaggedCompleted(questId)
+    if C_QuestLog and type(C_QuestLog.IsQuestFlaggedCompleted) == "function" then
+        local ok, res = pcall(C_QuestLog.IsQuestFlaggedCompleted, questId)
+        if ok then return res and true or false end
+    end
+    if type(IsQuestFlaggedCompleted) == "function" then
+        local ok, res = pcall(IsQuestFlaggedCompleted, questId)
+        if ok then return res and true or false end
+    end
+    return nil
+end
+
+local function isBlizzardQuestOnLog(questId)
+    if C_QuestLog and type(C_QuestLog.IsOnQuest) == "function" then
+        local ok, res = pcall(C_QuestLog.IsOnQuest, questId)
+        if ok and res then return true end
+    end
+    return ns.activeQuestLog and ns.activeQuestLog[questId] and true or false
+end
+
+-- Prüft eine Quest-ID direkt per WoW-Befehl (auch für Makros: /dqf check <ID> oder /dqf <ID>)
+-- Ist sie abgeschlossen, wird sie sofort automatisch im Tool als erledigt markiert!
+function ns.CheckQuestCompletedDirect(rawInput, silent)
+    local qid = tonumber(rawInput)
+    if not qid and type(rawInput) == "string" then
+        local numStr = rawInput:match("quest=(%d+)") or rawInput:match("Hquest:(%d+)") or rawInput:match("(%d+)")
+        qid = numStr and tonumber(numStr) or nil
+    end
+    if not qid or qid <= 0 then
+        local err = "Bitte eine gültige Quest-ID angeben (z. B. 1234)."
+        if not silent then ns.Print(err) end
+        return false, "invalid", err
+    end
+
+    local flagged = isBlizzardQuestFlaggedCompleted(qid)
+    if flagged == nil then
+        local err = "WoW-API zur direkten Quest-Prüfung nicht verfügbar."
+        if not silent then ns.Print(err) end
+        return false, "unavailable", err
+    end
+
+    local qRec = ns.quests and ns.quests[qid]
+    local qName = (qRec and qRec.name) or (C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(qid)) or ("Quest #" .. qid)
+    local qLvlTxt = (qRec and qRec.level and qRec.level > 0) and string.format("[%d] ", qRec.level) or ""
+
+    if flagged then
+        ns.UpdatePlayerInfo()
+        local fac = UnitFactionGroup and UnitFactionGroup("player")
+        local newlyAdded = false
+        if DinoQuestfortschrittDB and (fac == "Alliance" or fac == "Horde") then
+            local charRec = ns.playerKey and DinoQuestfortschrittDB.chars[ns.playerKey]
+            local fStore  = DinoQuestfortschrittDB.factions and DinoQuestfortschrittDB.factions[fac]
+            if charRec then
+                charRec.completed = charRec.completed or {}
+                if not charRec.completed[qid] then
+                    charRec.completed[qid] = true
+                    newlyAdded = true
+                end
+            end
+            if fStore then
+                fStore.completed = fStore.completed or {}
+                if not fStore.completed[qid] then
+                    fStore.completed[qid] = true
+                    newlyAdded = true
+                end
+                if fStore.manualCompleted and fStore.manualCompleted[qid] then
+                    fStore.manualCompleted[qid] = nil
+                end
+            end
+        end
+        if newlyAdded then
+            if ns.InvalidateStats then ns.InvalidateStats() end
+            if ns.RefreshUI then ns.RefreshUI() end
+            if ns.UpdateMinimapTooltip then ns.UpdateMinimapTooltip() end
+        end
+        local msg = string.format("%s %s%s (#%d): %sERLEDIGT (lt. WoW)|r%s",
+            ns.CHECK_SMALL, qLvlTxt, qName, qid, ns.GREEN,
+            newlyAdded and " - automatisch im Tool als abgeschlossen markiert!" or " (war bereits erfasst)")
+        if not silent then ns.Print(msg) end
+        return true, newlyAdded and "added" or "already_done", msg
+    end
+
+    ns.ScanActiveQuestLog()
+    local onLog = isBlizzardQuestOnLog(qid)
+    local msg
+    if onLog then
+        msg = string.format("%s %s%s (#%d): %sAktiv im Questlog|r (noch nicht abgegeben)",
+            ns.ACTIVE_ICON, qLvlTxt, qName, qid, ns.GOLD)
+    else
+        msg = string.format("%s %s%s (#%d): %sNICHT erledigt|r (lt. WoW)",
+            ns.CROSS_SMALL, qLvlTxt, qName, qid, ns.RED)
+    end
+    if not silent then ns.Print(msg) end
+    return false, onLog and "active" or "incomplete", msg
+end
+
+-- Prüft alle aktuell offenen Quests der eigenen Fraktion direkt gegen IsQuestFlaggedCompleted (ohne Questie)
+function ns.VerifyAllOpenQuestsDirect()
+    if not DinoQuestfortschrittDB or not ns.scannerReady then
+        ns.Print("Bitte kurz warten, bis die Quest-Datenbank geladen ist.")
+        return 0
+    end
+    ns.UpdatePlayerInfo()
+    local fac = UnitFactionGroup and UnitFactionGroup("player")
+    if fac ~= "Alliance" and fac ~= "Horde" then return 0 end
+
+    local charRec = ns.playerKey and DinoQuestfortschrittDB.chars[ns.playerKey]
+    local fStore  = DinoQuestfortschrittDB.factions and DinoQuestfortschrittDB.factions[fac]
+    if not charRec or not fStore then return 0 end
+    charRec.completed = charRec.completed or {}
+    fStore.completed  = fStore.completed or {}
+
+    local found = 0
+    for i = 1, #ns.questList do
+        local q = ns.questList[i]
+        if (q.faction == "Both" or q.faction == fac) and not fStore.completed[q.id] then
+            if isBlizzardQuestFlaggedCompleted(q.id) == true then
+                charRec.completed[q.id] = true
+                fStore.completed[q.id]  = true
+                if fStore.manualCompleted then fStore.manualCompleted[q.id] = nil end
+                found = found + 1
+            end
+        end
+    end
+
+    if found > 0 then
+        if ns.InvalidateStats then ns.InvalidateStats() end
+        if ns.RefreshUI then ns.RefreshUI() end
+        if ns.UpdateMinimapTooltip then ns.UpdateMinimapTooltip() end
+        ns.Print(string.format("Direkt-Prüfung abgeschlossen: %s%d bisher fehlende Quests|r wurden vom WoW-Server als erledigt bestätigt und automatisch markiert!", ns.GREEN, found))
+    else
+        ns.Print("Direkt-Prüfung abgeschlossen: Alle bereits erledigten Quests dieses Charakters waren schon erfasst.")
+    end
+    return found
 end
 
 function ns.TryInsertQuestLink(questId, questName, questLevel)
