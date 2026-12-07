@@ -1301,6 +1301,7 @@ function ns.FinalizeScan()
     ns.scannerReady = true
     ns.SyncCompletedQuests()
     ns.InvalidateStats()
+    if ns.SyncAllManualHiddenToQuestie then ns.SyncAllManualHiddenToQuestie() end
     if ns.RefreshUI then ns.RefreshUI() end
     if ns.UpdateMinimapTooltip then ns.UpdateMinimapTooltip() end
 end

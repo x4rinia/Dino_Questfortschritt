@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.11.0"
+ns.VERSION = "1.11.1"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 
@@ -495,11 +495,31 @@ function ns.SyncAllManualHiddenToQuestie()
     if not DinoQuestfortschrittDB or not Questie or not Questie.db or not Questie.db.char then return end
     local fac = ns.playerFaction
     local fStore = DinoQuestfortschrittDB.factions and DinoQuestfortschrittDB.factions[fac]
-    if not fStore or type(fStore.manualCompleted) ~= "table" then return end
+    if not fStore then return end
     local hidden = Questie.db.char.hidden
-    for qid, isManual in pairs(fStore.manualCompleted) do
-        if isManual and (not hidden or not hidden[qid]) then
-            syncQuestieHiddenState(qid, true)
+    local qComplete = Questie.db.char.complete or {}
+
+    -- 1. Alle manuell abgehakten Quests dieser Fraktion in Questie verstecken
+    if type(fStore.manualCompleted) == "table" then
+        for qid, isManual in pairs(fStore.manualCompleted) do
+            if isManual and (not hidden or not hidden[qid]) then
+                syncQuestieHiddenState(qid, true)
+            end
+        end
+    end
+
+    -- 2. Alle in Dino_Questfortschritt als erledigt (inkl. Alternativpfad wie #635 Kristall in den Bergen / #535 Valik) erkannten Quests,
+    -- die Questie selbst noch nicht als abgeschlossen kennt, automatisch über Questies eigene HideQuest-Funktion ausblenden!
+    if ns.scannerReady and type(ns.questList) == "table" and ns.GetQuestStatus then
+        local comp = ns.GetCompletionTable(fac)
+        for i = 1, #ns.questList do
+            local q = ns.questList[i]
+            if (q.faction == "Both" or q.faction == fac) and not qComplete[q.id] and (not hidden or not hidden[q.id]) then
+                local st = ns.GetQuestStatus(q, fac, comp)
+                if st == "manual_completed" or st == "alt_completed" or st == "completed" then
+                    syncQuestieHiddenState(q.id, true)
+                end
+            end
         end
     end
 end
@@ -620,6 +640,7 @@ function ns.CheckQuestCompletedDirect(rawInput, silent)
             end
         end
         if newlyAdded then
+            syncQuestieHiddenState(qid, true)
             if ns.InvalidateStats then ns.InvalidateStats() end
             if ns.RefreshUI then ns.RefreshUI() end
             if ns.UpdateMinimapTooltip then ns.UpdateMinimapTooltip() end
