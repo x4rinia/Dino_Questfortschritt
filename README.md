@@ -1,12 +1,10 @@
-# 🦖 Dino's Questfortschritt
+z o# 🦖 Dino's Questfortschritt
 
 **by X4rinia und Dino** · *Quest-Fortschritt für WoW Forever*
 
 **Dino's Questfortschritt** zeigt dir übersichtlich im Stil eines Erfolgsfensters, wie viel Prozent der Quests du in **WoW Forever** bereits erledigt hast und welche Quests dir in den einzelnen Gebieten noch für die **100 %** fehlen – inklusive Übersicht aller bereits abgeschlossenen Quests, Prüfung auf überflüssige Quest-Gegenstände im Inventar, Dungeon-Quests u. v. m.
 
 ![Dino's Questfortschritt Gesamtübersicht](screenshot_gesamt.jpg)
-
-![Dino's Questfortschritt Alle Fenster](screenshot.jpg)
 
 ---
 
@@ -29,6 +27,8 @@ Dieses Addon benötigt **Questie** (Ordnername: `Questie` / `QuestieDB`).
 ---
 
 ## ✨ Funktionen
+
+![Dino's Questfortschritt Alle Fenster](screenshot.jpg)
 
 - **Gesamtfortschritt (Allianz & Horde getrennt):** Zeigt deinen gesamten Quest-Fortschritt in Prozent für deine Fraktion – automatisch angepasst an dein gespieltes Volk (inkl. WoW-Forever-Völker) und ohne Klassen- oder Berufsquests.
 - **100%-Gebiets-Check & Weltkarten-Anzeige:** Übersicht aller Kontinente, Zonen und Dungeons mit Sortierung (`A-Z`, `Fast 100%`, `Stufe`), Stufen-Filter, **`Nächste`**-Quest-Button, globaler Suche, `[Vorquest]`-Hinweisen, Ruf-Belohnungen im Tooltip sowie einer farbigen Prozent-Anzeige direkt in der Weltkarten-Leiste.
