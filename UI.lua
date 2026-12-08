@@ -229,13 +229,13 @@ local function hasNoStarterInfo(q)
     return q and not q.starterNpcId and not q.starterObjId and not q.starterItemId
 end
 
-local urlPopupFrame, urlPopupEdit, urlPopupTitle
+local urlPopupFrame, urlPopupEdit, urlPopupTitle, urlPopupHint
 local function showWowheadCopyPopup(q)
     if not q or not q.id then return end
     local url = string.format("https://www.wowhead.com/forever/quest=%d", q.id)
     if not urlPopupFrame then
         urlPopupFrame = CreateFrame("Frame", "DinoQuestfortschrittUrlPopup", UIParent, BACKDROP)
-        urlPopupFrame:SetSize(410, 118)
+        urlPopupFrame:SetSize(420, 122)
         urlPopupFrame:SetPoint("CENTER", 0, 80)
         urlPopupFrame:SetFrameStrata("FULLSCREEN_DIALOG")
         urlPopupFrame:EnableMouse(true)
@@ -255,19 +255,34 @@ local function showWowheadCopyPopup(q)
         urlPopupTitle:SetPoint("RIGHT", -32, 0)
         urlPopupTitle:SetJustifyH("LEFT")
 
-        local hint = urlPopupFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        hint:SetPoint("TOPLEFT", 16, -32)
-        hint:SetText("Drücke Strg + C zum Kopieren und füge den Link im Browser ein:")
+        urlPopupHint = urlPopupFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        urlPopupHint:SetPoint("TOPLEFT", 16, -32)
+        urlPopupHint:SetPoint("RIGHT", -16, 0)
+        urlPopupHint:SetJustifyH("LEFT")
 
         urlPopupEdit = CreateFrame("EditBox", "DinoQFUrlPopupEdit", urlPopupFrame, "InputBoxTemplate")
-        urlPopupEdit:SetSize(372, 22)
-        urlPopupEdit:SetPoint("TOPLEFT", 20, -50)
+        urlPopupEdit:SetSize(382, 22)
+        urlPopupEdit:SetPoint("TOPLEFT", 20, -52)
         urlPopupEdit:SetAutoFocus(true)
         urlPopupEdit:SetScript("OnEscapePressed", function() urlPopupFrame:Hide() end)
         urlPopupEdit:SetScript("OnEnterPressed", function() urlPopupFrame:Hide() end)
+        urlPopupEdit:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+        urlPopupEdit:SetScript("OnKeyUp", function(self, key)
+            if (key == "C" or key == "c") and IsControlKeyDown() then
+                urlPopupHint:SetText("|cff4cff66Kopiert! Jetzt einfach im Browser (Strg + V) einfügen.|r")
+            end
+        end)
 
-        local bChat = makeBtn(urlPopupFrame, "In Chat einfügen", 136, 21)
-        bChat:SetPoint("BOTTOMLEFT", 16, 12)
+        local bCopy = makeBtn(urlPopupFrame, "Kopieren (Strg+C)", 132, 21)
+        bCopy:SetPoint("BOTTOMLEFT", 16, 12)
+        bCopy:SetScript("OnClick", function()
+            urlPopupEdit:SetFocus()
+            urlPopupEdit:HighlightText()
+            urlPopupHint:SetText("|cffffd200Markiert! Drücke jetzt Strg + C zum Kopieren.|r")
+        end)
+
+        local bChat = makeBtn(urlPopupFrame, "Im Chat verlinken", 132, 21)
+        bChat:SetPoint("LEFT", bCopy, "RIGHT", 6, 0)
         bChat:SetScript("OnClick", function()
             local u = urlPopupEdit:GetText() or ""
             if u ~= "" then
@@ -285,12 +300,13 @@ local function showWowheadCopyPopup(q)
             urlPopupFrame:Hide()
         end)
 
-        local bClose = makeBtn(urlPopupFrame, "Schließen", 90, 21)
+        local bClose = makeBtn(urlPopupFrame, "Schließen", 88, 21)
         bClose:SetPoint("BOTTOMRIGHT", -16, 12)
         bClose:SetScript("OnClick", function() urlPopupFrame:Hide() end)
     end
 
     urlPopupTitle:SetText(string.format("|cffb89cffWowhead-Link:|r [%d] %s (#%d)", q.level or 0, q.name or "Quest", q.id))
+    urlPopupHint:SetText("Drücke Strg + C zum Kopieren (oder verlinke die URL direkt im Chat):")
     urlPopupEdit:SetText(url)
     urlPopupFrame:Show()
     urlPopupEdit:SetFocus()
