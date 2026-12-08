@@ -229,6 +229,85 @@ local function hasNoStarterInfo(q)
     return q and not q.starterNpcId and not q.starterObjId and not q.starterItemId
 end
 
+local urlPopupFrame, urlPopupEdit, urlPopupTitle
+local function showWowheadCopyPopup(q)
+    if not q or not q.id then return end
+    local url = string.format("https://www.wowhead.com/classic/quest=%d", q.id)
+    if not urlPopupFrame then
+        urlPopupFrame = CreateFrame("Frame", "DinoQuestfortschrittUrlPopup", UIParent, BACKDROP)
+        urlPopupFrame:SetSize(410, 118)
+        urlPopupFrame:SetPoint("CENTER", 0, 80)
+        urlPopupFrame:SetFrameStrata("FULLSCREEN_DIALOG")
+        urlPopupFrame:EnableMouse(true)
+        urlPopupFrame:SetMovable(true)
+        urlPopupFrame:SetClampedToScreen(true)
+        urlPopupFrame:RegisterForDrag("LeftButton")
+        urlPopupFrame:SetScript("OnDragStart", urlPopupFrame.StartMoving)
+        urlPopupFrame:SetScript("OnDragStop", urlPopupFrame.StopMovingOrSizing)
+        setDialogBackdrop(urlPopupFrame)
+        tinsert(UISpecialFrames, "DinoQuestfortschrittUrlPopup")
+
+        local cBtn = CreateFrame("Button", nil, urlPopupFrame, "UIPanelCloseButton")
+        cBtn:SetPoint("TOPRIGHT", -4, -4)
+
+        urlPopupTitle = urlPopupFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        urlPopupTitle:SetPoint("TOPLEFT", 16, -14)
+        urlPopupTitle:SetPoint("RIGHT", -32, 0)
+        urlPopupTitle:SetJustifyH("LEFT")
+
+        local hint = urlPopupFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        hint:SetPoint("TOPLEFT", 16, -32)
+        hint:SetText("Drücke Strg + C zum Kopieren und füge den Link im Browser ein:")
+
+        urlPopupEdit = CreateFrame("EditBox", "DinoQFUrlPopupEdit", urlPopupFrame, "InputBoxTemplate")
+        urlPopupEdit:SetSize(372, 22)
+        urlPopupEdit:SetPoint("TOPLEFT", 20, -50)
+        urlPopupEdit:SetAutoFocus(true)
+        urlPopupEdit:SetScript("OnEscapePressed", function() urlPopupFrame:Hide() end)
+        urlPopupEdit:SetScript("OnEnterPressed", function() urlPopupFrame:Hide() end)
+
+        local bChat = makeBtn(urlPopupFrame, "In Chat einfügen", 136, 21)
+        bChat:SetPoint("BOTTOMLEFT", 16, 12)
+        bChat:SetScript("OnClick", function()
+            local u = urlPopupEdit:GetText() or ""
+            if u ~= "" then
+                local eb = ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
+                if not eb and ChatEdit_ActivateChat and DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.editBox then
+                    ChatEdit_ActivateChat(DEFAULT_CHAT_FRAME.editBox)
+                    eb = DEFAULT_CHAT_FRAME.editBox
+                end
+                if ChatEdit_InsertLink and eb then
+                    ChatEdit_InsertLink(u)
+                else
+                    ns.Print("Wowhead: " .. u)
+                end
+            end
+            urlPopupFrame:Hide()
+        end)
+
+        local bClose = makeBtn(urlPopupFrame, "Schließen", 90, 21)
+        bClose:SetPoint("BOTTOMRIGHT", -16, 12)
+        bClose:SetScript("OnClick", function() urlPopupFrame:Hide() end)
+    end
+
+    urlPopupTitle:SetText(string.format("|cffb89cffWowhead-Link:|r [%d] %s (#%d)", q.level or 0, q.name or "Quest", q.id))
+    urlPopupEdit:SetText(url)
+    urlPopupFrame:Show()
+    urlPopupEdit:SetFocus()
+    urlPopupEdit:HighlightText()
+end
+
+local function insertWowheadLinkToChat(q)
+    if not q or not q.id then return end
+    local url = string.format("https://www.wowhead.com/classic/quest=%d", q.id)
+    local eb = ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
+    if eb and ChatEdit_InsertLink then
+        ChatEdit_InsertLink(url)
+    else
+        showWowheadCopyPopup(q)
+    end
+end
+
 local function questTagSuffix(q, faction)
     local t = {}
     local cross = ns.GetCrossTerritoryKind and ns.GetCrossTerritoryKind(q.zoneTerritory, faction) or nil
@@ -361,7 +440,11 @@ local function showQuestTooltip(owner, q, faction)
     end
 
     GameTooltip:AddLine(" ")
-    GameTooltip:AddLine("Linksklick: Queststart auf der Karte zeigen", 0.40, 0.95, 1)
+    if hasNoStarterInfo(q) then
+        GameTooltip:AddLine("Linksklick: Wowhead-Link zum Kopieren (Strg+C) öffnen", 0.75, 0.65, 1)
+    else
+        GameTooltip:AddLine("Linksklick: Queststart auf der Karte zeigen", 0.40, 0.95, 1)
+    end
     if missingPre then
         GameTooltip:AddLine("Strg + Linksklick: Erste offene Vorquest auf der Karte zeigen", 1, 0.75, 0.35)
     end
@@ -371,7 +454,10 @@ local function showQuestTooltip(owner, q, faction)
             0.65, 1, 0.65
         )
     end
-    GameTooltip:AddLine("Shift-Klick: Quest in den Chat verlinken", 0.65, 0.85, 1)
+    GameTooltip:AddLine(
+        hasNoStarterInfo(q) and "Shift-Klick: Wowhead-Link in den Chat einfügen" or "Shift-Klick: Quest in den Chat verlinken",
+        0.65, 0.85, 1
+    )
     GameTooltip:Show()
 end
 
@@ -1114,7 +1200,10 @@ function ns.ShowQuestStartOnMap(q, faction, preferMissingPreQuest)
 
     local info = ns.GetQuestStartMapInfo and ns.GetQuestStartMapInfo(targetQ, faction)
     if not info or not info.uiMapId then
-        ns.Print("Für '" .. tostring(targetQ.name or "Quest") .. "' konnte kein Kartenpunkt gefunden werden.")
+        local url = string.format("https://www.wowhead.com/classic/quest=%d", targetQ.id or 0)
+        ns.Print(string.format("Für '%s' (#%d) konnte kein Kartenpunkt gefunden werden - Wowhead: %s",
+            tostring(targetQ.name or "Quest"), targetQ.id or 0, url))
+        showWowheadCopyPopup(targetQ)
         return
     end
 
@@ -1544,9 +1633,15 @@ local function buildDungeonsWindow()
                 refreshDungeonsWindow()
             elseif d.kind == "quest" and d.quest then
                 if IsModifiedClick("CHATLINK") then
-                    ns.TryInsertQuestLink(d.quest.id, d.quest.name, d.quest.level)
+                    if hasNoStarterInfo(d.quest) then
+                        insertWowheadLinkToChat(d.quest)
+                    else
+                        ns.TryInsertQuestLink(d.quest.id, d.quest.name, d.quest.level)
+                    end
                 elseif btn == "RightButton" then
                     ns.ToggleManualQuestDone(d.quest.id, ns.GetViewFaction(), d.quest.name)
+                elseif hasNoStarterInfo(d.quest) then
+                    showWowheadCopyPopup(d.quest)
                 else
                     ns.ShowQuestStartOnMap(d.quest, ns.GetViewFaction(), IsControlKeyDown())
                 end
@@ -2645,7 +2740,7 @@ local function buildSettingsWindow()
         {
             key   = "countExclusiveAsDone",
             label = "Entscheidungs- & Breadcrumb-Pfade für 100% mitzählen",
-            desc  = "Wenn man sich bei einer Questreihe nur für einen Pfad entscheiden kann (inkl. Folgequests), gelten die dadurch gesperrten Alternativen automatisch als erledigt.",
+            desc  = "Manche Quests sind dauerhaft gesperrt, sobald man einen anderen Weg gewählt hat:\n- Entscheidungspfade (Weg A oder Weg B, z. B. Valik vs. Drop)\n- Breadcrumb-/Hinführungsquests (z. B. 'Sprich mit XYZ'), wenn die Haupt- oder Folgequest schon erledigt ist.\n\nAktiviert (empfohlen) zählen solche gesperrten Quests automatisch als erledigt, damit 100% erreichbar bleiben.",
         },
         {
             key   = "onlyCurrentChar",
@@ -2871,11 +2966,19 @@ local function buildSummaryPanel(parent)
             if not self.data or not self.data.quest then return end
             local q = self.data.quest
             if IsModifiedClick("CHATLINK") then
-                ns.TryInsertQuestLink(q.id, q.name, q.level)
+                if hasNoStarterInfo(q) then
+                    insertWowheadLinkToChat(q)
+                else
+                    ns.TryInsertQuestLink(q.id, q.name, q.level)
+                end
             elseif btn == "RightButton" then
                 ns.JumpToZone(q.zoneId, true)
             else
-                ns.ShowQuestStartOnMap(q, ns.GetViewFaction(), IsControlKeyDown())
+                if hasNoStarterInfo(q) then
+                    showWowheadCopyPopup(q)
+                else
+                    ns.ShowQuestStartOnMap(q, ns.GetViewFaction(), IsControlKeyDown())
+                end
             end
         end)
         r:SetScript("OnEnter", function(self)
@@ -3079,9 +3182,15 @@ local function buildZonePanel(parent)
             if not self.data or not self.data.quest then return end
             local q = self.data.quest
             if IsModifiedClick("CHATLINK") then
-                ns.TryInsertQuestLink(q.id, q.name, q.level)
+                if hasNoStarterInfo(q) then
+                    insertWowheadLinkToChat(q)
+                else
+                    ns.TryInsertQuestLink(q.id, q.name, q.level)
+                end
             elseif btn == "RightButton" then
                 ns.ToggleManualQuestDone(q.id, ns.GetViewFaction(), q.name)
+            elseif hasNoStarterInfo(q) then
+                showWowheadCopyPopup(q)
             else
                 ns.ShowQuestStartOnMap(q, ns.GetViewFaction(), IsControlKeyDown())
             end
