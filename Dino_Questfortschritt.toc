@@ -1,10 +1,10 @@
 ## Interface: 120001, 16001, 120000, 16000, 11508, 110005, 110000, 11200
-## Title: Dino's Questfortschritt 1.12.2 |cff00d8ff(by X4rinia und Dino)|r
+## Title: Dino's Questfortschritt 1.12.3 |cff00d8ff(by X4rinia und Dino)|r
 ## Notes: Zeigt deinen gesamten Quest-Fortschritt in WoW Forever (Allianz & Horde getrennt), 100%-Gebietsstatus, fehlende Quests & Quest-Drops. Benötigt Questie.
 ## Notes-deDE: Zeigt deinen gesamten Quest-Fortschritt in WoW Forever (Allianz & Horde getrennt), 100%-Gebietsstatus, fehlende Quests & Quest-Drops. Benötigt Questie.
 ## Notes-enUS: Tracks your overall quest completion in WoW Forever (Alliance & Horde separated), 100% zone progress, missing quests & Quest Drops. Requires Questie.
 ## Author: X4rinia und Dino
-## Version: 1.12.2
+## Version: 1.12.3
 ## Dependencies: Questie
 ## RequiredDeps: Questie
 ## OptionalDeps: QuestieDB

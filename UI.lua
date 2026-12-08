@@ -225,6 +225,10 @@ local function statusIcon(st)
     return ns.CROSS
 end
 
+local function hasNoStarterInfo(q)
+    return q and not q.starterNpcId and not q.starterObjId and not q.starterItemId
+end
+
 local function questTagSuffix(q, faction)
     local t = {}
     local cross = ns.GetCrossTerritoryKind and ns.GetCrossTerritoryKind(q.zoneTerritory, faction) or nil
@@ -233,6 +237,7 @@ local function questTagSuffix(q, faction)
     elseif cross == "Horde" then
         t[#t + 1] = "|cffff7575[Horde-Gebiet]|r"
     end
+    if hasNoStarterInfo(q) then t[#t + 1] = "|cffb89cff[Speziell]|r" end
     if q.isCraftingWrit then t[#t + 1] = "|cffdeb887[Verfügung]|r" end
     if q.starterItemId then t[#t + 1] = "|cffffd100[Drop]|r" end
     if q.centaurClan then t[#t + 1] = "|cffd4b475[" .. q.centaurClan .. "]|r" end
@@ -313,6 +318,11 @@ local function showQuestTooltip(owner, q, faction)
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine("Queststart:", 1, 0.82, 0)
         GameTooltip:AddLine("  " .. starter, 1, 1, 1, true)
+    else
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("|cffb89cffHinweis (Speziell - kein Questgeber in DB):|r", 1, 0.82, 0)
+        GameTooltip:AddLine("  Für diese Quest ist kein genauer Startpunkt in der Datenbank hinterlegt. Am besten bei Wowhead nachschauen:", 0.90, 0.88, 1, true)
+        GameTooltip:AddLine(string.format("  |cff66ccffwowhead.com/classic/quest=%d|r", q.id or 0), 0.7, 0.9, 1)
     end
 
     local objLines = ns.GetQuestObjectivesText(q.id)
@@ -707,7 +717,11 @@ local function updateQuestRows()
             local preTag = (d.missingPre and not isDone) and " |cffff9933[Vorquest]|r" or ""
             r.left:SetText(string.format("%s |cff999999[%d]|r %s%s|r%s%s",
                 statusIcon(d.status), q.level or 0, col, q.name, preTag, questTagSuffix(q, vf)))
-            r.right:SetText("|cff9d9d9d" .. (d.starter or "") .. "|r")
+            if d.starter and d.starter ~= "" then
+                r.right:SetText("|cff9d9d9d" .. d.starter .. "|r")
+            else
+                r.right:SetText("|cff8a829eSpeziell (Wowhead)|r")
+            end
         end
     end
 end
@@ -1171,7 +1185,7 @@ local function showDungeonQuestTooltip(owner, d, faction)
 
     addRepRewardToTooltip(q)
 
-    if d.startInfo then
+    if d.startInfo and not hasNoStarterInfo(q) then
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine("Wo beginnt diese Quest?", 1, 0.82, 0)
         if d.startInfo.inDungeon then
@@ -1183,6 +1197,11 @@ local function showDungeonQuestTooltip(owner, d, faction)
                 tostring(d.startInfo.zoneName or "-"), tostring(d.startInfo.giverName or "-"),
                 d.startInfo.x or 0, d.startInfo.y or 0), 1, 1, 1, true)
         end
+    else
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("|cffb89cffHinweis (Speziell - kein Questgeber in DB):|r", 1, 0.82, 0)
+        GameTooltip:AddLine("  Für diese Quest ist kein genauer Startpunkt in der Datenbank hinterlegt. Am besten bei Wowhead nachschauen:", 0.90, 0.88, 1, true)
+        GameTooltip:AddLine(string.format("  |cff66ccffwowhead.com/classic/quest=%d|r", q.id or 0), 0.7, 0.9, 1)
     end
 
     if d.missingPre then
@@ -1261,12 +1280,17 @@ local function updateDungeonRows()
                 local tags = {}
                 if d.status == "active" then tags[#tags + 1] = "|cffffe066[Im Log]|r" end
                 if d.missingPre and not isDone then tags[#tags + 1] = "|cffff9933[Vorquest]|r" end
+                if hasNoStarterInfo(q) then tags[#tags + 1] = "|cffb89cff[Speziell]|r" end
                 if q.starterItemId then tags[#tags + 1] = "|cffffd100[Drop]|r" end
                 local suffix = (#tags > 0) and (" " .. table.concat(tags, " ")) or ""
 
                 r.left:SetText(string.format("%s |cff999999[%d]|r %s%s|r%s",
                     statusIcon(d.status), q.level or 0, col, q.name, suffix))
-                r.right:SetText("|cff9ecbff" .. (d.startText or "-") .. "|r")
+                if hasNoStarterInfo(q) then
+                    r.right:SetText("|cff8a829eSpeziell (Wowhead)|r")
+                else
+                    r.right:SetText("|cff9ecbff" .. (d.startText or "-") .. "|r")
+                end
             end
         end
     end
