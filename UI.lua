@@ -232,7 +232,7 @@ end
 local urlPopupFrame, urlPopupEdit, urlPopupTitle
 local function showWowheadCopyPopup(q)
     if not q or not q.id then return end
-    local url = string.format("https://www.wowhead.com/classic/quest=%d", q.id)
+    local url = string.format("https://www.wowhead.com/forever/quest=%d", q.id)
     if not urlPopupFrame then
         urlPopupFrame = CreateFrame("Frame", "DinoQuestfortschrittUrlPopup", UIParent, BACKDROP)
         urlPopupFrame:SetSize(410, 118)
@@ -299,7 +299,7 @@ end
 
 local function insertWowheadLinkToChat(q)
     if not q or not q.id then return end
-    local url = string.format("https://www.wowhead.com/classic/quest=%d", q.id)
+    local url = string.format("https://www.wowhead.com/forever/quest=%d", q.id)
     local eb = ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
     if eb and ChatEdit_InsertLink then
         ChatEdit_InsertLink(url)
@@ -401,7 +401,7 @@ local function showQuestTooltip(owner, q, faction)
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine("|cffb89cffHinweis (Speziell - kein Questgeber in DB):|r", 1, 0.82, 0)
         GameTooltip:AddLine("  Für diese Quest ist kein genauer Startpunkt in der Datenbank hinterlegt. Am besten bei Wowhead nachschauen:", 0.90, 0.88, 1, true)
-        GameTooltip:AddLine(string.format("  |cff66ccffwowhead.com/classic/quest=%d|r", q.id or 0), 0.7, 0.9, 1)
+        GameTooltip:AddLine(string.format("  |cff66ccffwowhead.com/forever/quest=%d|r", q.id or 0), 0.7, 0.9, 1)
     end
 
     local objLines = ns.GetQuestObjectivesText(q.id)
@@ -1200,7 +1200,7 @@ function ns.ShowQuestStartOnMap(q, faction, preferMissingPreQuest)
 
     local info = ns.GetQuestStartMapInfo and ns.GetQuestStartMapInfo(targetQ, faction)
     if not info or not info.uiMapId then
-        local url = string.format("https://www.wowhead.com/classic/quest=%d", targetQ.id or 0)
+        local url = string.format("https://www.wowhead.com/forever/quest=%d", targetQ.id or 0)
         ns.Print(string.format("Für '%s' (#%d) konnte kein Kartenpunkt gefunden werden - Wowhead: %s",
             tostring(targetQ.name or "Quest"), targetQ.id or 0, url))
         showWowheadCopyPopup(targetQ)
@@ -1290,7 +1290,7 @@ local function showDungeonQuestTooltip(owner, d, faction)
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine("|cffb89cffHinweis (Speziell - kein Questgeber in DB):|r", 1, 0.82, 0)
         GameTooltip:AddLine("  Für diese Quest ist kein genauer Startpunkt in der Datenbank hinterlegt. Am besten bei Wowhead nachschauen:", 0.90, 0.88, 1, true)
-        GameTooltip:AddLine(string.format("  |cff66ccffwowhead.com/classic/quest=%d|r", q.id or 0), 0.7, 0.9, 1)
+        GameTooltip:AddLine(string.format("  |cff66ccffwowhead.com/forever/quest=%d|r", q.id or 0), 0.7, 0.9, 1)
     end
 
     if d.missingPre then
