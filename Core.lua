@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.12.6"
+ns.VERSION = "1.13.0"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 
@@ -19,6 +19,7 @@ ns.ICON_TROPHY   = "|TInterface\\Icons\\INV_Misc_Trophy_Argent:13:13:0:0:64:64:5
 ns.ICON_DROPS    = "|TInterface\\GossipFrame\\AvailableQuestIcon:13:13:0:0|t"
 ns.ICON_DUNGEON  = "|TInterface\\Icons\\INV_Misc_Key_03:13:13:0:0:64:64:5:59:5:59|t"
 ns.ICON_MAP      = "|TInterface\\Icons\\INV_Misc_Map_01:13:13:0:0:64:64:5:59:5:59|t"
+ns.ICON_REPEAT   = "|TInterface\\GossipFrame\\DailyQuestIcon:13:13:0:0|t"
 ns.ICON_GEAR     = "|TInterface\\Buttons\\UI-OptionsButton:14:14:0:0|t"
 ns.ICON_DOT      = "|TInterface\\Common\\Indicator-Gray:10:10:0:0|t"
 
@@ -117,6 +118,45 @@ function ns.FormatPercent(done, total)
     return string.format("%.1f%%", pct)
 end
 
+function ns.FormatMoney(copper)
+    copper = tonumber(copper) or 0
+    if copper <= 0 then return nil end
+    if GetCoinTextureString then
+        local ok, s = pcall(GetCoinTextureString, copper)
+        if ok and type(s) == "string" and s ~= "" then
+            return s
+        end
+    end
+    local g = math.floor(copper / 10000)
+    local s = math.floor((copper % 10000) / 100)
+    local c = copper % 100
+    local parts = {}
+    if g > 0 then parts[#parts + 1] = string.format("|cffffd700%dg|r", g) end
+    if s > 0 then parts[#parts + 1] = string.format("|cffc7c7cf%ds|r", s) end
+    if c > 0 or #parts == 0 then parts[#parts + 1] = string.format("|cffeda55f%dk|r", c) end
+    return table.concat(parts, " ")
+end
+
+function ns.GetKnownQuestGold(qid)
+    if not qid then return nil end
+    if GetQuestLogRewardMoney then
+        local ok, money = pcall(GetQuestLogRewardMoney, qid)
+        if ok and type(money) == "number" and money > 0 then
+            if DinoQuestfortschrittDB and DinoQuestfortschrittDB.goldCache then
+                DinoQuestfortschrittDB.goldCache[qid] = money
+            end
+            return money
+        end
+    end
+    if DinoQuestfortschrittDB and DinoQuestfortschrittDB.goldCache then
+        local cached = DinoQuestfortschrittDB.goldCache[qid]
+        if type(cached) == "number" and cached > 0 then
+            return cached
+        end
+    end
+    return nil
+end
+
 function ns.GetFactionLabel(faction)
     if faction == "Alliance" then
         return ns.ALLIANCE_HEX .. "Allianz|r"
@@ -150,6 +190,7 @@ local DEFAULTS = {
         },
     },
     chars = {}, -- [Name-Realm] = { name, realm, faction, race, raceMask, class, classMask, level, lastSync, completed = {} }
+    goldCache = {}, -- [questId] = copper (automatisch beim Annehmen/Abgeben/im Questlog erfasst)
     settings = {
         hidePvP              = false, -- PvP- & Schlachtfeld-Quests ausblenden
         hideRaids            = true,  -- Raid- / Schlachtzug-Quests standardmäßig ausblenden
@@ -178,6 +219,7 @@ local DEFAULTS = {
         dropMode           = "starter", -- "starter" | "objective" | "all"
         dropFilter         = "missing", -- "all" | "missing" | "completed"
         dungeonFilter      = "missing", -- "missing" | "active" | "all" | "completed"
+        repeatFilter       = "all",     -- "all" | "rep" | "daily" | "gold"
     },
 }
 
@@ -775,6 +817,8 @@ local ev = CreateFrame("Frame")
 ev:RegisterEvent("ADDON_LOADED")
 ev:RegisterEvent("PLAYER_ENTERING_WORLD")
 ev:RegisterEvent("QUEST_TURNED_IN")
+ev:RegisterEvent("QUEST_DETAIL")
+ev:RegisterEvent("QUEST_COMPLETE")
 ev:RegisterEvent("QUEST_REMOVED")
 ev:RegisterEvent("QUEST_LOG_UPDATE")
 ev:RegisterEvent("UPDATE_FACTION")
@@ -848,6 +892,13 @@ ev:SetScript("OnEvent", function(_, event, arg1)
                 if ns.StartScanner then ns.StartScanner() end
             end
         end)
+    elseif event == "QUEST_DETAIL" or event == "QUEST_COMPLETE" then
+        local qid = GetQuestID and GetQuestID()
+        local money = GetRewardMoney and GetRewardMoney()
+        if qid and qid > 0 and money and money > 0 and DinoQuestfortschrittDB then
+            DinoQuestfortschrittDB.goldCache = DinoQuestfortschrittDB.goldCache or {}
+            DinoQuestfortschrittDB.goldCache[qid] = money
+        end
     elseif event == "QUEST_TURNED_IN" then
         local qid = tonumber(arg1)
         if qid then

@@ -2,18 +2,19 @@
 -- Oben 1 Fraktionsbalken, 3 Schriftgrößen (A-, A, A+), ausschließlich echte WoW-Textur-Icons (keine Kästchen-Emojis).
 local _, ns = ...
 
-local W, H = 760, 545
-local DROPS_W, DROPS_H = 620, 470
-local DUNG_W, DUNG_H   = 640, 500
+local W, H = 840, 590
+local DROPS_W, DROPS_H   = 620, 470
+local DUNG_W, DUNG_H     = 640, 500
+local REPEAT_W, REPEAT_H = 690, 500
 local CHECK_W, CHECK_H   = 560, 485
 local COORDS_W, COORDS_H = 425, 225
 local SET_W, SET_H       = 505, 560
 local BACKDROP = BackdropTemplateMixin and "BackdropTemplate" or nil
 local FONT_SIZES = { [1] = 10, [2] = 12, [3] = 14 }
 
--- Getrennte Fenster: Hauptfenster (Erfolge), Dungeon-Quests, Quest prüfen, Koordinaten, Quest-Drops (optional per /dqf drops), Einstellungen
-local frame, dungeonsFrame, checkFrame, coordsFrame, dropsFrame, settingsFrame
-local topBar, topBarText, topSubText, gesamtBtn, openCoordsBtn, openDungeonsBtn, openCheckBtn, openSettingsBtn, footerText
+-- Getrennte Fenster: Hauptfenster (Erfolge), Wiederholbare Quests, Dungeon-Quests, Quest prüfen, Koordinaten, Quest-Drops (optional per /dqf drops), Einstellungen
+local frame, repeatFrame, dungeonsFrame, checkFrame, coordsFrame, dropsFrame, settingsFrame
+local topBar, topBarText, topSubText, gesamtBtn, openCoordsBtn, openRepeatBtn, openDungeonsBtn, openCheckBtn, openSettingsBtn
 local fontButtons = {}
 
 -- Hauptfenster-Elemente
@@ -53,6 +54,13 @@ local customXPin, customXAnchor, customXWatcher = nil, nil, nil
 local lastCustomCoord            = nil -- { uiMapId, x, y, zoneName, usedBlizzPin }
 local coordsInputBox, coordsStatusText = nil, nil
 
+-- Extra-Fenster: Wiederholbare Quests (Ruf & Gold)
+local repeatScroll, repeatRowsUI = nil, {}
+local repeatRowsData             = {}
+local repeatSearchTxt            = ""
+local repeatFilterBtns           = {}
+local repeatCountText
+
 -- Extra-Fenster: Einstellungen & Quest prüfen (inkl. Taschen-Quest-Items)
 local settingsChecks    = {}
 local factionChoiceBtns = {}
@@ -61,11 +69,12 @@ local bagScroll, bagRowsUI = nil, {}
 local bagRowsData          = {}
 local bagHeaderText        = nil
 
-local NAV_ROW_H, NAV_NUM_ROWS       = 22, 16
-local QUEST_ROW_H, QUEST_NUM_ROWS   = 22, 12
-local GLOBAL_ROW_H, GLOBAL_NUM_ROWS = 22, 13
+local NAV_ROW_H, NAV_NUM_ROWS       = 22, 18
+local QUEST_ROW_H, QUEST_NUM_ROWS   = 22, 14
+local GLOBAL_ROW_H, GLOBAL_NUM_ROWS = 22, 15
 local DROP_ROW_H, DROP_NUM_ROWS     = 24, 14
 local DUNG_ROW_H, DUNG_NUM_ROWS     = 22, 16
+local REPEAT_ROW_H, REPEAT_NUM_ROWS = 24, 15
 local BAG_ROW_H, BAG_NUM_ROWS       = 24, 9
 
 -- ------------------------------------------------------------------ Basis-Helfer
@@ -202,6 +211,11 @@ local function applyFontSize()
     end
     for _, r in ipairs(dungRowsUI) do
         if r.left then r.left:SetFont(face, sz, flags) end
+        if r.right then r.right:SetFont(face, math.max(9, sz - 1), flags) end
+    end
+    for _, r in ipairs(repeatRowsUI) do
+        if r.left then r.left:SetFont(face, sz, flags) end
+        if r.mid then r.mid:SetFont(face, math.max(9, sz - 1), flags) end
         if r.right then r.right:SetFont(face, math.max(9, sz - 1), flags) end
     end
     for _, r in ipairs(bagRowsUI) do
@@ -1682,6 +1696,345 @@ local function buildDungeonsWindow()
     dungeonsFrame:Hide()
 end
 
+-- ------------------------------------------------------------------ Extra-Fenster: Wiederholbare Quests (Ruf & Gold)
+local function formatRepeatableRewardShort(q)
+    local parts = {}
+    local gold = ns.GetKnownQuestGold and ns.GetKnownQuestGold(q.id) or nil
+    if gold and gold > 0 then
+        parts[#parts + 1] = ns.FormatMoney(gold)
+    end
+    if type(q.repReward) == "table" and #q.repReward > 0 then
+        local pair = q.repReward[1]
+        if type(pair) == "table" and pair[1] and pair[2] and pair[2] ~= 0 then
+            local fName = ns.GetReputationName and ns.GetReputationName(pair[1]) or ("Fraktion #" .. tostring(pair[1]))
+            local sign = pair[2] > 0 and "+" or ""
+            local col = pair[2] > 0 and "|cff66e0ff" or "|cffff6666"
+            local more = (#q.repReward > 1) and string.format(" (+%d)", #q.repReward - 1) or ""
+            parts[#parts + 1] = string.format("%s%s%d %s|r%s", col, sign, pair[2], fName, more)
+        end
+    end
+    if #parts > 0 then
+        return table.concat(parts, " · ")
+    end
+    return "|cff888888Siehe Tooltip / Wowhead|r"
+end
+
+local function showRepeatableTooltip(owner, q)
+    if not q then return end
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:AddDoubleLine(
+        string.format("[%d] %s", q.level or 0, q.name or "Quest"),
+        "#" .. tostring(q.id or 0),
+        1, 0.82, 0, 0.65, 0.65, 0.65
+    )
+
+    local kindTxt = "Wiederholbar"
+    if q.isDaily then kindTxt = "Täglich (Daily)"
+    elseif q.isWeekly then kindTxt = "Wöchentlich (Weekly)"
+    elseif q.isMonthly then kindTxt = "Monatlich"
+    elseif q.isCraftingWrit then kindTxt = "Handwerksverfügung"
+    end
+    GameTooltip:AddDoubleLine("Typ:", kindTxt, 0.78, 0.78, 0.78, 0.45, 0.85, 1)
+    GameTooltip:AddDoubleLine("Gebiet:", q.zoneName or "Unbekannt", 0.78, 0.78, 0.78, 1, 1, 1)
+
+    local starter = ns.GetQuestStarterText and ns.GetQuestStarterText(q) or ""
+    if starter ~= "" then
+        GameTooltip:AddDoubleLine("Questgeber / Ort:", starter, 0.78, 0.78, 0.78, 0.9, 0.9, 0.9)
+    else
+        GameTooltip:AddDoubleLine("Questgeber / Ort:", "Kein exakter Kartenpunkt in DB", 0.78, 0.78, 0.78, 0.75, 0.65, 1)
+    end
+
+    if type(q.repReward) == "table" and #q.repReward > 0 then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Ruf-Belohnung:", 0.45, 0.88, 1)
+        for i = 1, #q.repReward do
+            local pair = q.repReward[i]
+            if type(pair) == "table" and pair[1] and pair[2] and pair[2] ~= 0 then
+                local fName = ns.GetReputationName and ns.GetReputationName(pair[1]) or ("Fraktion #" .. tostring(pair[1]))
+                local sign = pair[2] > 0 and "+" or ""
+                if pair[2] > 0 then
+                    GameTooltip:AddLine(string.format("  %s%d %s", sign, pair[2], fName), 0.35, 1, 0.55)
+                else
+                    GameTooltip:AddLine(string.format("  %s%d %s", sign, pair[2], fName), 1, 0.4, 0.4)
+                end
+            end
+        end
+    end
+
+    local gold = ns.GetKnownQuestGold and ns.GetKnownQuestGold(q.id) or nil
+    GameTooltip:AddLine(" ")
+    if gold and gold > 0 then
+        GameTooltip:AddDoubleLine("Gold-Belohnung:", ns.FormatMoney(gold), 1, 0.85, 0.2, 1, 1, 1)
+    else
+        GameTooltip:AddDoubleLine("Gold-Belohnung:", "Nicht in QuestieDB (s. Wowhead)", 1, 0.85, 0.2, 0.7, 0.7, 0.7)
+        GameTooltip:AddLine("  Wird automatisch gespeichert, sobald du die Quest im Spiel ansiehst.", 0.65, 0.65, 0.65, true)
+    end
+
+    if q.objectivesText and q.objectivesText ~= "" then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Aufgabe / Abgabe:", 1, 0.82, 0)
+        GameTooltip:AddLine("  " .. q.objectivesText, 0.9, 0.9, 0.9, true)
+    end
+
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine("Linksklick: Queststart auf der Weltkarte anzeigen", 0.35, 0.85, 1)
+    GameTooltip:AddLine("Rechtsklick: Wowhead-Link (Forever) für Gold & Belohnungen öffnen", 0.75, 0.65, 1)
+    GameTooltip:AddLine("Shift-Klick: Quest in den Chat verlinken", 0.65, 0.75, 0.95)
+    GameTooltip:Show()
+end
+
+local function updateRepeatRows()
+    if not repeatScroll then return end
+    FauxScrollFrame_Update(repeatScroll, #repeatRowsData, REPEAT_NUM_ROWS, REPEAT_ROW_H)
+    local offset = FauxScrollFrame_GetOffset(repeatScroll)
+
+    for i = 1, REPEAT_NUM_ROWS do
+        local r = repeatRowsUI[i]
+        local q = repeatRowsData[i + offset]
+        if not q then
+            r:Hide()
+        else
+            r.quest = q
+            r:Show()
+
+            local tag = ""
+            if q.isDaily then tag = " |cff33ccff[Täglich]|r"
+            elseif q.isWeekly then tag = " |cff9966ff[Wöch.]|r"
+            elseif q.isMonthly then tag = " |cffcc99ff[Monatl.]|r"
+            elseif q.isEvent then tag = " |cffff99cc[Event]|r"
+            elseif q.isPvP then tag = " |cffff6666[PvP]|r"
+            end
+
+            r.left:SetText(string.format("%s |cff999999[%d]|r |cffffffff%s|r%s",
+                ns.ICON_REPEAT, q.level or 0, q.name or "Quest", tag))
+            r.mid:SetText("|cffbbbbbb" .. (q.zoneName or "Unbekannt") .. "|r")
+            r.right:SetText(formatRepeatableRewardShort(q))
+        end
+    end
+end
+
+local function refreshRepeatWindow()
+    if not repeatFrame or not repeatFrame:IsShown() then return end
+    if not ns.scannerReady then
+        wipe(repeatRowsData)
+        if repeatCountText then repeatCountText:SetText("Datenbank wird geladen...") end
+        updateRepeatRows()
+        return
+    end
+
+    local db = DinoQuestfortschrittDB
+    local vf = ns.GetViewFaction()
+    local flt = (db.ui and db.ui.repeatFilter) or "all"
+    local qNorm = ns.norm(repeatSearchTxt)
+    local raceMask = ns.GetActiveRaceClassForFaction and select(1, ns.GetActiveRaceClassForFaction(vf)) or 0
+
+    for k, b in pairs(repeatFilterBtns) do
+        if k == flt then b:LockHighlight() else b:UnlockHighlight() end
+    end
+
+    wipe(repeatRowsData)
+    local totalAll, totalRep, totalDaily, totalGold = 0, 0, 0, 0
+
+    for i = 1, #ns.repeatables do
+        local q = ns.repeatables[i]
+        local facOk = (q.faction == "Both" or q.faction == vf)
+        local raceOk = (not q.reqRaces or q.reqRaces == 0 or raceMask == 0 or ns.HasBit(q.reqRaces, raceMask))
+        if facOk and raceOk then
+            totalAll = totalAll + 1
+            local hasRep = (type(q.repReward) == "table" and #q.repReward > 0)
+            local hasDaily = (q.isDaily or q.isWeekly or q.isMonthly) and true or false
+            local hasGold = (ns.GetKnownQuestGold and ns.GetKnownQuestGold(q.id)) and true or false
+            if hasRep then totalRep = totalRep + 1 end
+            if hasDaily then totalDaily = totalDaily + 1 end
+            if hasGold then totalGold = totalGold + 1 end
+
+            local passFlt = (flt == "all")
+                or (flt == "rep" and hasRep)
+                or (flt == "daily" and hasDaily)
+                or (flt == "gold" and hasGold)
+
+            if passFlt then
+                local match = (qNorm == "")
+                    or (q.normName and q.normName:find(qNorm, 1, true))
+                    or (q.normZone and q.normZone:find(qNorm, 1, true))
+                    or tostring(q.id) == qNorm
+                if not match and hasRep then
+                    for j = 1, #q.repReward do
+                        local pair = q.repReward[j]
+                        if type(pair) == "table" and pair[1] then
+                            local fName = ns.GetReputationName and ns.GetReputationName(pair[1]) or ""
+                            if ns.norm(fName):find(qNorm, 1, true) then
+                                match = true
+                                break
+                            end
+                        end
+                    end
+                end
+                if match then
+                    repeatRowsData[#repeatRowsData + 1] = q
+                end
+            end
+        end
+    end
+
+    if repeatCountText then
+        repeatCountText:SetText(string.format(
+            "%s: |cffffffff%d|r angezeigt (Gesamt: %d · Mit Ruf: |cff66e0ff%d|r · Täglich/Wöch.: %d · Gold erfasst: |cffffd700%d|r) · Linksklick: Karte · Rechtsklick: Wowhead",
+            ns.GetFactionLabel(vf), #repeatRowsData, totalAll, totalRep, totalDaily, totalGold
+        ))
+    end
+    updateRepeatRows()
+end
+
+local function buildRepeatWindow()
+    if repeatFrame then return end
+
+    repeatFrame = CreateFrame("Frame", "DinoQuestfortschrittRepeatFrame", UIParent, BACKDROP)
+    repeatFrame:SetSize(REPEAT_W, REPEAT_H)
+    repeatFrame:SetPoint("CENTER", 45, 0)
+    repeatFrame:SetFrameStrata("FULLSCREEN_DIALOG")
+    repeatFrame:EnableMouse(true)
+    repeatFrame:SetMovable(true)
+    repeatFrame:SetClampedToScreen(true)
+    repeatFrame:RegisterForDrag("LeftButton")
+    repeatFrame:SetScript("OnDragStart", repeatFrame.StartMoving)
+    repeatFrame:SetScript("OnDragStop", repeatFrame.StopMovingOrSizing)
+    repeatFrame:SetScript("OnShow", refreshRepeatWindow)
+    setDialogBackdrop(repeatFrame)
+    tinsert(UISpecialFrames, "DinoQuestfortschrittRepeatFrame")
+
+    local closeBtn = CreateFrame("Button", nil, repeatFrame, "UIPanelCloseButton")
+    closeBtn:SetPoint("TOPRIGHT", -5, -5)
+
+    local hdr = repeatFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    hdr:SetPoint("TOPLEFT", 18, -14)
+    hdr:SetText(ns.ICON_REPEAT .. " Wiederholbare Quests (Ruf & Gold)")
+
+    local sub = repeatFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    sub:SetPoint("TOPLEFT", 18, -34)
+    sub:SetText("Übersicht aller wiederholbaren Quests & Ruf-Abgaben in WoW Forever · Zählen nicht für 100%-Gebiete")
+
+    local function setRF(f)
+        DinoQuestfortschrittDB.ui.repeatFilter = f
+        resetScroll(repeatScroll)
+        refreshRepeatWindow()
+    end
+
+    local bAll = makeBtn(repeatFrame, "Alle", 56, 20)
+    bAll:SetPoint("TOPLEFT", 18, -54)
+    bAll:SetScript("OnClick", function() setRF("all") end)
+
+    local bRep = makeBtn(repeatFrame, "Mit Ruf", 74, 20)
+    bRep:SetPoint("LEFT", bAll, "RIGHT", 4, 0)
+    bRep:SetScript("OnClick", function() setRF("rep") end)
+
+    local bDaily = makeBtn(repeatFrame, "Täglich / Wöch.", 112, 20)
+    bDaily:SetPoint("LEFT", bRep, "RIGHT", 4, 0)
+    bDaily:SetScript("OnClick", function() setRF("daily") end)
+
+    local bGold = makeBtn(repeatFrame, "Mit Gold", 74, 20)
+    bGold:SetPoint("LEFT", bDaily, "RIGHT", 4, 0)
+    bGold:SetScript("OnClick", function() setRF("gold") end)
+
+    repeatFilterBtns = { all = bAll, rep = bRep, daily = bDaily, gold = bGold }
+
+    local sb = makeSearchBox(repeatFrame, "DinoQFRepeatSearch", 220, "Quest, Gebiet, Fraktion...", function(txt)
+        repeatSearchTxt = txt
+        resetScroll(repeatScroll)
+        refreshRepeatWindow()
+    end)
+    sb:SetPoint("TOPRIGHT", -18, -54)
+
+    -- Spaltenüberschriften
+    local colL = repeatFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    colL:SetPoint("TOPLEFT", 24, -80)
+    colL:SetText("Wiederholbare Quest")
+
+    local colM = repeatFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    colM:SetPoint("TOPLEFT", 315, -80)
+    colM:SetText("Gebiet")
+
+    local colR = repeatFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    colR:SetPoint("TOPRIGHT", -38, -80)
+    colR:SetText("Ruf / Gold-Belohnung")
+
+    local box = CreateFrame("Frame", nil, repeatFrame, BACKDROP)
+    box:SetPoint("TOPLEFT", 16, -94)
+    box:SetPoint("BOTTOMRIGHT", -16, 34)
+    setBoxBackdrop(box, 0.04, 0.04, 0.06, 0.88, 0.42, 0.42, 0.42)
+
+    repeatScroll = CreateFrame("ScrollFrame", "DinoQFRepeatScroll", box, "FauxScrollFrameTemplate")
+    repeatScroll:SetPoint("TOPLEFT", 4, -4)
+    repeatScroll:SetPoint("BOTTOMRIGHT", -24, 4)
+    repeatScroll:SetScript("OnVerticalScroll", function(self, offset)
+        FauxScrollFrame_OnVerticalScroll(self, offset, REPEAT_ROW_H, updateRepeatRows)
+    end)
+
+    for i = 1, REPEAT_NUM_ROWS do
+        local r = CreateFrame("Button", nil, box)
+        r:SetHeight(REPEAT_ROW_H)
+        r:SetPoint("TOPLEFT", 6, -4 - (i - 1) * REPEAT_ROW_H)
+        r:SetPoint("TOPRIGHT", -26, -4 - (i - 1) * REPEAT_ROW_H)
+        r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+
+        local hl = r:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints()
+        hl:SetColorTexture(1, 0.85, 0.3, 0.14)
+
+        if i % 2 == 0 then
+            local alt = r:CreateTexture(nil, "BACKGROUND")
+            alt:SetAllPoints()
+            alt:SetColorTexture(1, 1, 1, 0.025)
+        end
+
+        r.right = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        r.right:SetPoint("RIGHT", -4, 0)
+        r.right:SetWidth(205)
+        r.right:SetJustifyH("RIGHT")
+        if r.right.SetWordWrap then r.right:SetWordWrap(false) end
+
+        r.mid = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        r.mid:SetPoint("RIGHT", r.right, "LEFT", -8, 0)
+        r.mid:SetWidth(135)
+        r.mid:SetJustifyH("LEFT")
+        if r.mid.SetWordWrap then r.mid:SetWordWrap(false) end
+
+        r.left = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        r.left:SetPoint("LEFT", 4, 0)
+        r.left:SetPoint("RIGHT", r.mid, "LEFT", -8, 0)
+        r.left:SetJustifyH("LEFT")
+        if r.left.SetWordWrap then r.left:SetWordWrap(false) end
+
+        r:SetScript("OnClick", function(self, btn)
+            if not self.quest then return end
+            local q = self.quest
+            if IsModifiedClick("CHATLINK") then
+                ns.TryInsertQuestLink(q.id, q.name, q.level)
+            elseif btn == "RightButton" then
+                showWowheadCopyPopup(q)
+            else
+                ns.ShowQuestStartOnMap(q, ns.GetViewFaction(), false)
+            end
+        end)
+        r:SetScript("OnEnter", function(self)
+            if self.quest then
+                showRepeatableTooltip(self, self.quest)
+            end
+        end)
+        r:SetScript("OnLeave", GameTooltip_Hide)
+
+        repeatRowsUI[i] = r
+    end
+
+    repeatCountText = repeatFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    repeatCountText:SetPoint("BOTTOMLEFT", 18, 12)
+    repeatCountText:SetPoint("RIGHT", -18, 0)
+    repeatCountText:SetJustifyH("LEFT")
+
+    applyFontSize()
+    repeatFrame:Hide()
+end
+
 local function buildDropsWindow()
     if dropsFrame then return end
 
@@ -2863,13 +3216,8 @@ function ns.RefreshUI()
                 summary.zonesComplete, summary.zonesTotal
             ))
 
-            local _, _, rName, cName = ns.GetActiveRaceClassForFaction(viewFac)
-            local rcInfo = ""
-            if rName ~= "" or cName ~= "" then
-                rcInfo = " · " .. (rName ~= "" and (rName .. " ") or "") .. cName
-            end
             local filterTag = db.settings.hidePvP and " · PvP ausgeblendet" or ""
-            topSubText:SetText("WoW Forever" .. rcInfo .. filterTag)
+            topSubText:SetText(string.format("WoW Forever · %d Quests erfasst · /dqf%s", #ns.questList, filterTag))
 
             local page = (db.ui.page == "zone") and "zone" or "summary"
             if gesamtBtn then
@@ -2887,13 +3235,10 @@ function ns.RefreshUI()
             else
                 refreshZonePage(summary)
             end
-
-            if footerText then
-                footerText:SetText(string.format("WoW Forever · %d Quests erfasst · /dqf", #ns.questList))
-            end
         end
     end
 
+    refreshRepeatWindow()
     refreshDungeonsWindow()
     refreshCheckWindow()
     refreshDropsWindow()
@@ -3457,13 +3802,13 @@ local function buildMainWindow()
     rightPanels.summary = buildSummaryPanel(rightHost)
     rightPanels.zone    = buildZonePanel(rightHost)
 
-    -- Fußleiste unten mit 4 Extra-Fenster-Buttons (Koordinaten, Dungeon-Quests, Quest prüfen & Einstellungen)
-    openSettingsBtn = makeBtn(frame, ns.ICON_GEAR .. " Einstellungen", 122, 22)
+    -- Fußleiste unten mit 5 Extra-Fenster-Buttons (Koordinaten, Wiederholbare, Dungeon-Quests, Quest prüfen & Einstellungen)
+    openSettingsBtn = makeBtn(frame, ns.ICON_GEAR .. " Einstellungen", 124, 22)
     openSettingsBtn:SetPoint("BOTTOMRIGHT", -16, 14)
     openSettingsBtn:SetScript("OnClick", function() ns.ToggleSettingsWindow() end)
 
-    openCheckBtn = makeBtn(frame, ns.CHECK_SMALL .. " Quest prüfen", 112, 22)
-    openCheckBtn:SetPoint("RIGHT", openSettingsBtn, "LEFT", -5, 0)
+    openCheckBtn = makeBtn(frame, ns.CHECK_SMALL .. " Quest prüfen", 114, 22)
+    openCheckBtn:SetPoint("RIGHT", openSettingsBtn, "LEFT", -6, 0)
     openCheckBtn:SetScript("OnClick", function() ns.ToggleCheckWindow() end)
     openCheckBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -3473,8 +3818,8 @@ local function buildMainWindow()
     end)
     openCheckBtn:SetScript("OnLeave", GameTooltip_Hide)
 
-    openDungeonsBtn = makeBtn(frame, ns.ICON_DUNGEON .. " Dungeon-Quests", 130, 22)
-    openDungeonsBtn:SetPoint("RIGHT", openCheckBtn, "LEFT", -5, 0)
+    openDungeonsBtn = makeBtn(frame, ns.ICON_DUNGEON .. " Dungeon-Quests", 134, 22)
+    openDungeonsBtn:SetPoint("RIGHT", openCheckBtn, "LEFT", -6, 0)
     openDungeonsBtn:SetScript("OnClick", function() ns.ToggleDungeonsWindow() end)
     openDungeonsBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -3484,8 +3829,19 @@ local function buildMainWindow()
     end)
     openDungeonsBtn:SetScript("OnLeave", GameTooltip_Hide)
 
-    openCoordsBtn = makeBtn(frame, ns.ICON_MAP .. " Koordinaten", 110, 22)
-    openCoordsBtn:SetPoint("RIGHT", openDungeonsBtn, "LEFT", -5, 0)
+    openRepeatBtn = makeBtn(frame, ns.ICON_REPEAT .. " Wiederholbare", 132, 22)
+    openRepeatBtn:SetPoint("RIGHT", openDungeonsBtn, "LEFT", -6, 0)
+    openRepeatBtn:SetScript("OnClick", function() ns.ToggleRepeatWindow() end)
+    openRepeatBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Wiederholbare Quests (Ruf & Gold)", 1, 0.82, 0)
+        GameTooltip:AddLine("Zeigt alle wiederholbaren Quests & Ruf-Abgaben in WoW Forever mit Gebiet, Questgeber, Ruf-Belohnung und Gold-Infos. Per Klick siehst du den Startpunkt auf der Karte.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    openRepeatBtn:SetScript("OnLeave", GameTooltip_Hide)
+
+    openCoordsBtn = makeBtn(frame, ns.ICON_MAP .. " Koordinaten", 114, 22)
+    openCoordsBtn:SetPoint("RIGHT", openRepeatBtn, "LEFT", -6, 0)
     openCoordsBtn:SetScript("OnClick", function() ns.ToggleCoordsWindow() end)
     openCoordsBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -3495,11 +3851,6 @@ local function buildMainWindow()
     end)
     openCoordsBtn:SetScript("OnLeave", GameTooltip_Hide)
 
-    footerText = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    footerText:SetPoint("BOTTOMLEFT", 18, 20)
-    footerText:SetPoint("RIGHT", openCoordsBtn, "LEFT", -8, 0)
-    footerText:SetJustifyH("LEFT")
-
     applyFontSize()
     frame:Hide()
 end
@@ -3507,6 +3858,7 @@ end
 -- ------------------------------------------------------------------ Öffentliche Fenster-Funktionen
 function ns.IsUIShown()
     return (frame and frame:IsShown())
+        or (repeatFrame and repeatFrame:IsShown())
         or (dungeonsFrame and dungeonsFrame:IsShown())
         or (checkFrame and checkFrame:IsShown())
         or (coordsFrame and coordsFrame:IsShown())
@@ -3567,6 +3919,24 @@ function ns.OpenCurrentZone()
         frame:Show()
         ns.RefreshUI()
     end
+end
+
+function ns.ToggleRepeatWindow()
+    if not DinoQuestfortschrittDB then return end
+    if not repeatFrame then buildRepeatWindow() end
+    if repeatFrame:IsShown() then
+        repeatFrame:Hide()
+    else
+        repeatFrame:Show()
+        refreshRepeatWindow()
+    end
+end
+
+function ns.ShowRepeatWindow()
+    if not DinoQuestfortschrittDB then return end
+    if not repeatFrame then buildRepeatWindow() end
+    repeatFrame:Show()
+    refreshRepeatWindow()
 end
 
 function ns.ToggleDungeonsWindow()
@@ -3658,7 +4028,10 @@ end
 
 function ns.ToggleUI(target)
     if not DinoQuestfortschrittDB then return end
-    if target == "dungeons" then
+    if target == "repeat" then
+        ns.ShowRepeatWindow()
+        return
+    elseif target == "dungeons" then
         ns.ShowDungeonsWindow()
         return
     elseif target == "check" then
@@ -3688,7 +4061,10 @@ end
 
 function ns.ShowUI(target)
     if not DinoQuestfortschrittDB then return end
-    if target == "dungeons" then
+    if target == "repeat" then
+        ns.ShowRepeatWindow()
+        return
+    elseif target == "dungeons" then
         ns.ShowDungeonsWindow()
         return
     elseif target == "check" then

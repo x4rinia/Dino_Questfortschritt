@@ -11,8 +11,10 @@ ns.questList  = {} -- sortierte Liste aller gültigen WoW-Forever-Quests (ohne K
 ns.zones      = {} -- [zoneId] = { id, name, normName, catId, catName, quests = { qRec, ... } }
 ns.categories = {} -- sortierte Liste { id, name, zones = { zRec, ... } }
 ns.drops        = {} -- Liste aller Quest-Drops (Starter-Drops & Ziel-Drops)
-ns.dungeons     = {} -- nach Stufe geordnete Liste aller Dungeons { id, name, minLevel, maxLevel, quests = { qRec, ... } }
-ns.itemToQuests = {} -- [itemId] = { qid1, qid2, ... } (für Taschen-Quest-Item-Prüfung)
+ns.dungeons        = {} -- nach Stufe geordnete Liste aller Dungeons { id, name, minLevel, maxLevel, quests = { qRec, ... } }
+ns.repeatables     = {} -- Liste aller wiederholbaren Quests (Dailies, Ruf-Abgaben, Stoffspenden etc.)
+ns.repeatablesById = {} -- [questId] = RepeatableRecord
+ns.itemToQuests    = {} -- [itemId] = { qid1, qid2, ... } (für Taschen-Quest-Item-Prüfung)
 
 local QuestieDB, ZoneDB, DropDB, QuestieCorrections, QuestieQuestBlacklist, QuestieEvent, QuestiePlayer, l10n
 
@@ -925,6 +927,8 @@ function ns.StartScanner()
     wipe(ns.categories)
     wipe(ns.drops)
     wipe(ns.dungeons)
+    wipe(ns.repeatables)
+    wipe(ns.repeatablesById)
     wipe(ns.itemToQuests)
 
     ns.scanTotal    = #idList
@@ -951,19 +955,77 @@ function ns.StartScanner()
             -- SoD-Runenquests sowie Stoffspenden/Turn-ins in WoW Forever strikt ausschließen
             local isSoDRune = (not isSoDActive) and reqClasses > 0 and QuestieDB.IsSoDRuneQuest and QuestieDB.IsSoDRuneQuest(qid) or false
 
-            if not isSoDRune and not REPEATABLE_TURNIN_BLACKLIST[qid] and ((not hidden) or (hidden == HIDE_ON_MAP) or isEventQuest) then
+            local isLegacyPromo = (qid == 60860 or qid == 60870 or qid == 96339 or qid == 96383 or qid == 93862)
+            if not isSoDRune and not isLegacyPromo and ((not hidden) or (hidden == HIDE_ON_MAP) or isEventQuest) then
                 local name = QueryQuest(qid, "name")
-                if not isInvalidQuestName(name) and not isDonationOrRepeatableName(name) then
+                if not isInvalidQuestName(name) then
                     local isDaily   = QuestieDB.IsDailyQuest and QuestieDB.IsDailyQuest(qid) or false
                     local isWeekly  = QuestieDB.IsWeeklyQuest and QuestieDB.IsWeeklyQuest(qid) or false
                     local isMonthly = QuestieDB.IsMonthlyQuest and QuestieDB.IsMonthlyQuest(qid) or false
                     local isRepeat  = (QuestieDB.IsRepeatable and QuestieDB.IsRepeatable(qid)) or isDaily or isWeekly or isMonthly or false
-
+                    local isDonName = isDonationOrRepeatableName(name)
+                    local isBlTurn  = REPEATABLE_TURNIN_BLACKLIST[qid] and true or false
                     local zoneOrSort = QueryQuest(qid, "zoneOrSort") or 0
                     local isWrit     = isCraftingWritQuest(qid, zoneOrSort, name)
 
-                    -- Wiederholbare Quests komplett ausklammern (Ausnahme: einmalige Spezial-Quests & umschaltbare Handwerksverfügungen)
-                    if (not isRepeat) or ONE_TIME_REPEATABLE_WHITELIST[qid] or isWrit then
+                    -- Wiederholbare Quests separat für das eigene "Wiederholbare Quests"-Fenster sammeln (zählen NICHT für 100%!)
+                    if ((isRepeat and not ONE_TIME_REPEATABLE_WHITELIST[qid]) or isDonName or isBlTurn)
+                        and not CLASS_SORT_IDS[zoneOrSort]
+                        and (reqClasses == 0)
+                        and zoneOrSort ~= -641 and zoneOrSort ~= -644 and zoneOrSort ~= -662 and zoneOrSort ~= -365
+                    then
+                        local startedBy  = QueryQuest(qid, "startedBy")
+                        local finishedBy = QueryQuest(qid, "finishedBy")
+                        local zoneId     = resolveQuestZoneId(qid, zoneOrSort, startedBy, finishedBy)
+                        if zoneId ~= -641 and zoneId ~= -644 and zoneId ~= -662 and zoneId ~= -365 then
+                            local reqLevel   = QueryQuest(qid, "requiredLevel") or 0
+                            local qLevel     = QueryQuest(qid, "questLevel") or reqLevel or 0
+                            local reqRaces   = QueryQuest(qid, "requiredRaces") or 0
+                            local repReward  = QueryQuest(qid, "reputationReward")
+                            local objText    = QueryQuest(qid, "objectivesText")
+                            local faction    = classifyQuestFaction(reqRaces, startedBy, finishedBy, zoneId)
+                            local zMeta      = resolveZoneMeta(zoneId)
+                            local isHoliday  = isEventQuest or HOLIDAY_SORT_IDS[zoneId] or HOLIDAY_SORT_IDS[zoneOrSort] or (zMeta.catId == 13 and not isWrit) or false
+                            local isPvP      = (QuestieDB.IsPvPQuest and QuestieDB.IsPvPQuest(qid)) or (zMeta.catId == 10) or BG_ZONE_IDS[zoneId] or BG_ZONE_IDS[zoneOrSort] or false
+                            local starterNpcId   = (type(startedBy) == "table" and type(startedBy[1]) == "table" and startedBy[1][1]) or nil
+                            local starterObjId   = (type(startedBy) == "table" and type(startedBy[2]) == "table" and startedBy[2][1]) or nil
+                            local starterItemIds = (type(startedBy) == "table" and type(startedBy[3]) == "table" and #startedBy[3] > 0) and startedBy[3] or nil
+
+                            local rRec = {
+                                id             = qid,
+                                name           = name,
+                                normName       = ns.norm(name),
+                                level          = qLevel > 0 and qLevel or reqLevel,
+                                reqLevel       = reqLevel,
+                                reqRaces       = reqRaces,
+                                reqClasses     = 0,
+                                faction        = faction,
+                                zoneId         = zoneId,
+                                zoneName       = zMeta.name,
+                                normZone       = ns.norm(zMeta.name),
+                                catId          = zMeta.catId,
+                                catName        = zMeta.catName,
+                                isDaily        = isDaily,
+                                isWeekly       = isWeekly,
+                                isMonthly      = isMonthly,
+                                isEvent        = isHoliday,
+                                isPvP          = isPvP,
+                                isCraftingWrit = isWrit,
+                                isRepeatable   = true,
+                                repReward      = (type(repReward) == "table" and #repReward > 0) and repReward or nil,
+                                objectivesText = (type(objText) == "table" and objText[1]) or nil,
+                                startedBy      = startedBy,
+                                starterNpcId   = starterNpcId,
+                                starterObjId   = starterObjId,
+                                starterItemId  = starterItemIds and starterItemIds[1] or nil,
+                            }
+                            ns.repeatables[#ns.repeatables + 1] = rRec
+                            ns.repeatablesById[qid] = rRec
+                        end
+                    end
+
+                    -- Wiederholbare Quests komplett aus dem 100%-Fortschritt ausklammern (Ausnahme: einmalige Spezial-Quests & umschaltbare Handwerksverfügungen)
+                    if (not isBlTurn) and (not isDonName) and ((not isRepeat) or ONE_TIME_REPEATABLE_WHITELIST[qid] or isWrit) then
                         if not NON_FOREVER_SORT_IDS[zoneOrSort] and not CLASS_SORT_IDS[zoneOrSort] and (isWrit or not PROFESSION_SORT_IDS[zoneOrSort]) then
                             local tagId, tagName
                             if QuestieDB.GetQuestTagInfo then
@@ -1324,6 +1386,12 @@ function ns.FinalizeScan()
         if a.id == 99999 or b.id == 99999 then return a.id < b.id end
         if a.minLevel ~= b.minLevel then return a.minLevel < b.minLevel end
         if a.avgLevel ~= b.avgLevel then return a.avgLevel < b.avgLevel end
+        return a.name < b.name
+    end)
+
+    table.sort(ns.repeatables, function(a, b)
+        if a.zoneName ~= b.zoneName then return a.zoneName < b.zoneName end
+        if (a.level or 0) ~= (b.level or 0) then return (a.level or 0) < (b.level or 0) end
         return a.name < b.name
     end)
 

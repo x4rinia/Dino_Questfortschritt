@@ -446,6 +446,8 @@ SlashCmdList["DINOQUESTFORTSCHRITT"] = function(msg)
     local cmd = ns.norm(raw)
     if cmd == "dungeons" or cmd == "dungeon" or cmd == "ini" or cmd == "inis" then
         ns.ShowUI("dungeons")
+    elseif cmd == "repeat" or cmd == "wiederholbar" or cmd == "wiederholbare" or cmd == "daily" or cmd == "dailies" or cmd == "ruf" then
+        ns.ShowUI("repeat")
     elseif cmd == "drops" or cmd == "drop" then
         if DinoQuestfortschrittDB then DinoQuestfortschrittDB.settings.showQuestDrops = true end
         ns.ShowUI("drops")
