@@ -51,6 +51,7 @@ local activePinnedQuestId        = nil
 local mapPin, mapPinWatcher      = nil, nil
 local customXPin, customXAnchor, customXWatcher = nil, nil, nil
 local lastCustomCoord            = nil -- { uiMapId, x, y, zoneName, usedBlizzPin }
+local coordsInputBox, coordsStatusText = nil, nil
 
 -- Extra-Fenster: Einstellungen & Quest prüfen (inkl. Taschen-Quest-Items)
 local settingsChecks    = {}
@@ -2117,6 +2118,16 @@ local function shareCoordInChat(coord)
     end
 end
 
+local function resetCoordsWindowFields(statusMsg)
+    lastCustomCoord = nil
+    if coordsInputBox then
+        coordsInputBox:SetText("")
+    end
+    if coordsStatusText then
+        coordsStatusText:SetText(statusMsg or "|cffaaaaaaKartenmarkierung wurde entfernt.|r")
+    end
+end
+
 local function clearCustomCoordPin()
     if C_Map and type(C_Map.ClearUserWaypoint) == "function" then
         pcall(C_Map.ClearUserWaypoint)
@@ -2125,7 +2136,7 @@ local function clearCustomCoordPin()
         customXPin.active = false
         customXPin:Hide()
     end
-    lastCustomCoord = nil
+    resetCoordsWindowFields("|cffaaaaaaKartenmarkierung wurde entfernt.|r")
 end
 
 local function ensureCustomXPin()
@@ -2408,10 +2419,22 @@ local function buildCoordsWindow()
         local _, zName = resolveTargetMapForCoords(nil, useSelectedZone)
         targetLbl:SetText(string.format("Zielkarte: |cffffd100%s|r  |cff9d9d9d(oder Gebietsnamen vor die Zahlen schreiben)|r",
             tostring(zName or "Aktuelle Karte")))
+        if lastCustomCoord and lastCustomCoord.usedBlizzPin and C_Map and type(C_Map.HasUserWaypoint) == "function" and not C_Map.HasUserWaypoint() then
+            resetCoordsWindowFields("|cffaaaaaaKartenmarkierung wurde entfernt.|r")
+        end
     end
     coordsFrame:SetScript("OnShow", updateTargetLabel)
+    pcall(coordsFrame.RegisterEvent, coordsFrame, "USER_WAYPOINT_UPDATED")
+    coordsFrame:SetScript("OnEvent", function(_, evName)
+        if evName == "USER_WAYPOINT_UPDATED" and lastCustomCoord and lastCustomCoord.usedBlizzPin then
+            if C_Map and type(C_Map.HasUserWaypoint) == "function" and not C_Map.HasUserWaypoint() then
+                resetCoordsWindowFields("|cffaaaaaaKartenmarkierung wurde entfernt.|r")
+            end
+        end
+    end)
 
     local cInput = CreateFrame("EditBox", "DinoQFCoordsInput", box, "InputBoxTemplate")
+    coordsInputBox = cInput
     cInput:SetSize(230, 22)
     cInput:SetPoint("TOPLEFT", 16, -30)
     cInput:SetAutoFocus(false)
@@ -2423,6 +2446,7 @@ local function buildCoordsWindow()
     end)
 
     local cStatus = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    coordsStatusText = cStatus
     cStatus:SetPoint("TOPLEFT", 12, -88)
     cStatus:SetPoint("RIGHT", -12, 0)
     cStatus:SetJustifyH("LEFT")
