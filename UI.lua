@@ -5,14 +5,15 @@ local _, ns = ...
 local W, H = 760, 545
 local DROPS_W, DROPS_H = 620, 470
 local DUNG_W, DUNG_H   = 640, 500
-local CHECK_W, CHECK_H = 560, 485
-local SET_W, SET_H     = 505, 560
+local CHECK_W, CHECK_H   = 560, 485
+local COORDS_W, COORDS_H = 425, 225
+local SET_W, SET_H       = 505, 560
 local BACKDROP = BackdropTemplateMixin and "BackdropTemplate" or nil
 local FONT_SIZES = { [1] = 10, [2] = 12, [3] = 14 }
 
--- Getrennte Fenster: Hauptfenster (Erfolge), Dungeon-Quests, Quest prüfen, Quest-Drops (optional per /dqf drops), Einstellungen
-local frame, dungeonsFrame, checkFrame, dropsFrame, settingsFrame
-local topBar, topBarText, topSubText, gesamtBtn, openDungeonsBtn, openCheckBtn, openSettingsBtn, footerText
+-- Getrennte Fenster: Hauptfenster (Erfolge), Dungeon-Quests, Quest prüfen, Koordinaten, Quest-Drops (optional per /dqf drops), Einstellungen
+local frame, dungeonsFrame, checkFrame, coordsFrame, dropsFrame, settingsFrame
+local topBar, topBarText, topSubText, gesamtBtn, openCoordsBtn, openDungeonsBtn, openCheckBtn, openSettingsBtn, footerText
 local fontButtons = {}
 
 -- Hauptfenster-Elemente
@@ -48,6 +49,8 @@ local dungCollapsed              = {} -- [dungeonId] = true wenn eingeklappt
 local dungCountText
 local activePinnedQuestId        = nil
 local mapPin, mapPinWatcher      = nil, nil
+local customXPin, customXAnchor, customXWatcher = nil, nil, nil
+local lastCustomCoord            = nil -- { uiMapId, x, y, zoneName, usedBlizzPin }
 
 -- Extra-Fenster: Einstellungen & Quest prüfen (inkl. Taschen-Quest-Items)
 local settingsChecks    = {}
@@ -2090,6 +2093,396 @@ local function buildCheckWindow()
     checkFrame:Hide()
 end
 
+-- ------------------------------------------------------------------ Extra-Fenster 5: Eigene Koordinaten auf Karte markieren (Blizzard-Pin + X-Fallback + Chat-Teilen)
+local function shareCoordInChat(coord)
+    if not coord then return end
+    local link = nil
+    if coord.usedBlizzPin and C_Map and type(C_Map.GetUserWaypointHyperlink) == "function" then
+        local ok, hl = pcall(C_Map.GetUserWaypointHyperlink)
+        if ok and type(hl) == "string" and hl ~= "" then
+            link = hl
+        end
+    end
+    local msg = link or string.format("[%s (%.1f, %.1f)]", tostring(coord.zoneName or "Karte"), coord.x or 0, coord.y or 0)
+
+    local editBox = ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
+    if not editBox and ChatEdit_ActivateChat and DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.editBox then
+        ChatEdit_ActivateChat(DEFAULT_CHAT_FRAME.editBox)
+        editBox = DEFAULT_CHAT_FRAME.editBox
+    end
+    if ChatEdit_InsertLink and editBox then
+        ChatEdit_InsertLink(msg)
+    else
+        ns.Print("Koordinaten: " .. msg)
+    end
+end
+
+local function clearCustomCoordPin()
+    if C_Map and type(C_Map.ClearUserWaypoint) == "function" then
+        pcall(C_Map.ClearUserWaypoint)
+    end
+    if customXPin then
+        customXPin.active = false
+        customXPin:Hide()
+    end
+    lastCustomCoord = nil
+end
+
+local function ensureCustomXPin()
+    if customXPin then return customXPin end
+    if not WorldMapFrame then return nil end
+    local canvas = (type(WorldMapFrame.GetCanvas) == "function" and WorldMapFrame:GetCanvas())
+        or (WorldMapFrame.ScrollContainer and WorldMapFrame.ScrollContainer.Child)
+    if not canvas then return nil end
+
+    customXAnchor = CreateFrame("Frame", nil, canvas)
+    customXAnchor:SetSize(1, 1)
+
+    local host = WorldMapFrame.ScrollContainer or WorldMapFrame
+    local pin = CreateFrame("Button", "DinoQuestfortschrittCustomXPin", host)
+    pin:SetSize(30, 30)
+    pin:EnableMouse(true)
+    pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+
+    local glow = pin:CreateTexture(nil, "BACKGROUND")
+    glow:SetSize(44, 44)
+    glow:SetPoint("CENTER")
+    glow:SetTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+    glow:SetBlendMode("ADD")
+    glow:SetVertexColor(1.00, 0.25, 0.25, 0.90)
+    pin.glow = glow
+
+    local disc = pin:CreateTexture(nil, "ARTWORK")
+    disc:SetSize(24, 24)
+    disc:SetPoint("CENTER")
+    disc:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+    disc:SetVertexColor(0.45, 0.05, 0.05, 0.95)
+
+    local xTxt = pin:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    local fFace = xTxt:GetFont()
+    if fFace then xTxt:SetFont(fFace, 16, "THICKOUTLINE") end
+    xTxt:SetPoint("CENTER", 0, 0)
+    xTxt:SetText("|cffff4d4dX|r")
+
+    pin:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddDoubleLine("|cffff5555Markierte Koordinaten [X]|r",
+            string.format("|cff33ff66%.1f, %.1f|r", self.x or 0, self.y or 0))
+        if self.zoneName and self.zoneName ~= "" then
+            GameTooltip:AddDoubleLine("Gebiet:", tostring(self.zoneName), 0.8, 0.8, 0.8, 1, 1, 1)
+        end
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Strg + Linksklick / Rechtsklick: Markierung entfernen", 1, 0.75, 0.45)
+        GameTooltip:AddLine("Shift + Klick: Koordinaten im Chat teilen", 0.65, 0.85, 1)
+        GameTooltip:Show()
+    end)
+    pin:SetScript("OnLeave", GameTooltip_Hide)
+    pin:SetScript("OnClick", function(self, btn)
+        if IsModifiedClick("CHATLINK") then
+            shareCoordInChat(lastCustomCoord)
+        elseif btn == "RightButton" or IsControlKeyDown() then
+            clearCustomCoordPin()
+        end
+    end)
+
+    customXWatcher = CreateFrame("Frame", nil, WorldMapFrame)
+    customXWatcher:SetScript("OnUpdate", function()
+        if not pin.active or not WorldMapFrame:IsShown() then
+            if pin:IsShown() then pin:Hide() end
+            return
+        end
+        local curMap = type(WorldMapFrame.GetMapID) == "function" and WorldMapFrame:GetMapID() or nil
+        if curMap ~= pin.uiMapId then
+            if pin:IsShown() then pin:Hide() end
+            return
+        end
+        local c = (type(WorldMapFrame.GetCanvas) == "function" and WorldMapFrame:GetCanvas()) or canvas
+        local cw, ch = c:GetWidth(), c:GetHeight()
+        if not cw or not ch or cw <= 0 or ch <= 0 then return end
+
+        if customXAnchor:GetParent() ~= c then customXAnchor:SetParent(c) end
+        customXAnchor:ClearAllPoints()
+        customXAnchor:SetPoint("CENTER", c, "TOPLEFT", (pin.x / 100) * cw, -(pin.y / 100) * ch)
+
+        local wmStrata = WorldMapFrame:GetFrameStrata() or "HIGH"
+        local pinStrata = (wmStrata == "FULLSCREEN" or wmStrata == "FULLSCREEN_DIALOG") and "FULLSCREEN" or "DIALOG"
+        local topLvl = (WorldMapFrame:GetFrameLevel() or 500) + 2810
+        pin:SetFrameStrata(pinStrata)
+        pin:SetFrameLevel(math.min(9900, topLvl))
+        pin:ClearAllPoints()
+        pin:SetPoint("CENTER", customXAnchor, "CENTER", 0, 0)
+        if not pin:IsShown() then pin:Show() end
+    end)
+
+    pin:Hide()
+    customXPin = pin
+    return pin
+end
+
+local function parseCoordsText(raw)
+    local s = tostring(raw or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    s = s:gsub("^/way%s+", "")
+    if s == "" then return nil end
+
+    -- Deutsche Komma-Dezimalzahlen (z. B. "45,2 63,8" oder "45,2 / 63,8") erkennen
+    local xStr, yStr, prefix
+    prefix, xStr, yStr = s:match("^(.-)(%d+[.,]%d+)%s*[,/;%s]+%s*(%d+[.,]%d+)%s*$")
+    if not xStr then
+        prefix, xStr, yStr = s:match("^(.-)(%d+)%s*[,/;%s]+%s*(%d+)%s*$")
+    end
+    if not xStr or not yStr then return nil end
+
+    local x = tonumber((xStr:gsub(",", ".")))
+    local y = tonumber((yStr:gsub(",", ".")))
+    if not x or not y or x < 0 or x > 100 or y < 0 or y > 100 then
+        return nil
+    end
+    prefix = (prefix or ""):gsub("^%s+", ""):gsub("[%s,:;/-]+$", "")
+    return x, y, (prefix ~= "" and prefix or nil)
+end
+
+local function resolveTargetMapForCoords(zonePrefix, preferSelectedZone)
+    if zonePrefix and ns.FindZoneByNameText and ns.GetUiMapIdForZone then
+        local zId = ns.FindZoneByNameText(zonePrefix)
+        if zId then
+            local mId = ns.GetUiMapIdForZone(zId)
+            if mId then
+                local zRec = ns.zones and ns.zones[zId]
+                return mId, (zRec and zRec.name) or zonePrefix
+            end
+        end
+    end
+
+    local db = DinoQuestfortschrittDB
+    if preferSelectedZone and db and db.ui and db.ui.selectedZone and ns.GetUiMapIdForZone then
+        local zId = db.ui.selectedZone
+        local mId = ns.GetUiMapIdForZone(zId)
+        if mId then
+            local zRec = ns.zones and ns.zones[zId]
+            return mId, (zRec and zRec.name) or "Gewähltes Gebiet"
+        end
+    end
+
+    if WorldMapFrame and WorldMapFrame:IsShown() and type(WorldMapFrame.GetMapID) == "function" then
+        local mId = WorldMapFrame:GetMapID()
+        if mId and mId > 0 then
+            local info = C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(mId)
+            return mId, (info and info.name) or "Geöffnete Karte"
+        end
+    end
+
+    if C_Map and C_Map.GetBestMapForUnit then
+        local mId = C_Map.GetBestMapForUnit("player")
+        if mId and mId > 0 then
+            local info = C_Map.GetMapInfo and C_Map.GetMapInfo(mId)
+            return mId, (info and info.name) or (GetRealZoneText and GetRealZoneText()) or "Aktuelles Gebiet"
+        end
+    end
+    return nil, nil
+end
+
+function ns.ShowCustomCoordsFromText(rawText, preferSelectedZone)
+    local x, y, zonePrefix = parseCoordsText(rawText)
+    if not x or not y then
+        local err = "Ungültige Koordinaten. Beispiel: 45.2, 63.8 oder Westfall 56.3 47.5"
+        ns.Print(err)
+        return false, err
+    end
+
+    local uiMapId, zoneName = resolveTargetMapForCoords(zonePrefix, preferSelectedZone)
+    if not uiMapId then
+        local err = "Konnte keine passende Karte ermitteln."
+        ns.Print(err)
+        return false, err
+    end
+
+    if frame and frame:IsShown() then
+        frame:Hide()
+    end
+
+    -- Weltkarte taintfrei öffnen
+    if C_Map and C_Map.OpenWorldMap then
+        if InCombatLockdown and InCombatLockdown() then
+            local err = "Die Weltkarte kann im Kampf nicht automatisch geöffnet werden."
+            ns.Print(err)
+            return false, err
+        end
+        C_Map.OpenWorldMap(uiMapId)
+    elseif WorldMapFrame then
+        if not WorldMapFrame:IsShown() then
+            if ShowUIPanel then ShowUIPanel(WorldMapFrame) else WorldMapFrame:Show() end
+        end
+        if WorldMapFrame.SetMapID then WorldMapFrame:SetMapID(uiMapId) end
+    end
+
+    -- Bevorzugt die native Blizzard-Kartenmarkierung nutzen (mit 3D-Pfeil, Strg+Klick zum Entfernen & Chat-Link!)
+    local usedBlizz = false
+    if C_Map and UiMapPoint and type(UiMapPoint.CreateFromCoordinates) == "function"
+        and type(C_Map.SetUserWaypoint) == "function"
+        and (not C_Map.CanSetUserWaypointOnMap or C_Map.CanSetUserWaypointOnMap(uiMapId))
+    then
+        local ok = pcall(function()
+            local pt = UiMapPoint.CreateFromCoordinates(uiMapId, x / 100, y / 100)
+            C_Map.SetUserWaypoint(pt)
+            if C_SuperTrack and type(C_SuperTrack.SetSuperTrackedUserWaypoint) == "function" then
+                C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+            end
+        end)
+        if ok then
+            usedBlizz = true
+            if customXPin then
+                customXPin.active = false
+                customXPin:Hide()
+            end
+        end
+    end
+
+    -- Fallback auf unser eigenes gut sichtbares X auf der Karte, falls Blizzard-Pin auf dieser Karte nicht aktiv ist
+    if not usedBlizz then
+        local xpin = ensureCustomXPin()
+        if xpin then
+            xpin.uiMapId  = uiMapId
+            xpin.x        = x
+            xpin.y        = y
+            xpin.zoneName = zoneName
+            xpin.active   = true
+            xpin:Show()
+        end
+    end
+
+    lastCustomCoord = {
+        uiMapId      = uiMapId,
+        x            = x,
+        y            = y,
+        zoneName     = zoneName,
+        usedBlizzPin = usedBlizz,
+    }
+
+    local msg = string.format("%s Markierung gesetzt: |cffffffff%s|r |cff33ff66(%.1f, %.1f)|r%s",
+        ns.CHECK_SMALL, tostring(zoneName or "Karte"), x, y,
+        usedBlizz and " (Blizzard-Pin)" or " (X-Marker)")
+    return true, msg
+end
+
+local function buildCoordsWindow()
+    if coordsFrame then return end
+
+    coordsFrame = CreateFrame("Frame", "DinoQuestfortschrittCoordsFrame", UIParent, BACKDROP)
+    coordsFrame:SetSize(COORDS_W, COORDS_H)
+    coordsFrame:SetPoint("RIGHT", UIParent, "RIGHT", -24, 40)
+    coordsFrame:SetFrameStrata("FULLSCREEN_DIALOG")
+    coordsFrame:EnableMouse(true)
+    coordsFrame:SetMovable(true)
+    coordsFrame:SetClampedToScreen(true)
+    coordsFrame:RegisterForDrag("LeftButton")
+    coordsFrame:SetScript("OnDragStart", coordsFrame.StartMoving)
+    coordsFrame:SetScript("OnDragStop", coordsFrame.StopMovingOrSizing)
+    setDialogBackdrop(coordsFrame)
+    tinsert(UISpecialFrames, "DinoQuestfortschrittCoordsFrame")
+
+    local closeBtn = CreateFrame("Button", nil, coordsFrame, "UIPanelCloseButton")
+    closeBtn:SetPoint("TOPRIGHT", -5, -5)
+
+    local hdr = coordsFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    hdr:SetPoint("TOPLEFT", 18, -16)
+    hdr:SetText(ns.ICON_MAP .. " Koordinaten auf der Karte zeigen")
+
+    local sub = coordsFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    sub:SetPoint("TOPLEFT", 18, -36)
+    sub:SetPoint("RIGHT", -18, 0)
+    sub:SetJustifyH("LEFT")
+    sub:SetText("Format: 45.2, 63.8  oder  Westfall 56.3 47.5  (mit Strg+Klick wieder entfernbar)")
+
+    local box = CreateFrame("Frame", nil, coordsFrame, BACKDROP)
+    box:SetPoint("TOPLEFT", 16, -56)
+    box:SetPoint("BOTTOMRIGHT", -16, 40)
+    setBoxBackdrop(box, 0.05, 0.05, 0.07, 0.84, 0.48, 0.46, 0.42)
+
+    local targetLbl = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    targetLbl:SetPoint("TOPLEFT", 12, -10)
+    targetLbl:SetPoint("RIGHT", -12, 0)
+    targetLbl:SetJustifyH("LEFT")
+
+    local useSelectedZone = false
+    local function updateTargetLabel()
+        local _, zName = resolveTargetMapForCoords(nil, useSelectedZone)
+        targetLbl:SetText(string.format("Zielkarte: |cffffd100%s|r  |cff9d9d9d(oder Gebietsnamen vor die Zahlen schreiben)|r",
+            tostring(zName or "Aktuelle Karte")))
+    end
+    coordsFrame:SetScript("OnShow", updateTargetLabel)
+
+    local cInput = CreateFrame("EditBox", "DinoQFCoordsInput", box, "InputBoxTemplate")
+    cInput:SetSize(230, 22)
+    cInput:SetPoint("TOPLEFT", 16, -30)
+    cInput:SetAutoFocus(false)
+    local cPh = cInput:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    cPh:SetPoint("LEFT", 4, 0)
+    cPh:SetText("z. B. 45.2, 63.8 oder Brachland 46 35")
+    cInput:SetScript("OnTextChanged", function(self)
+        cPh:SetShown((self:GetText() or "") == "")
+    end)
+
+    local cStatus = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    cStatus:SetPoint("TOPLEFT", 12, -88)
+    cStatus:SetPoint("RIGHT", -12, 0)
+    cStatus:SetJustifyH("LEFT")
+    cStatus:SetText("|cff9d9d9dTipp: Auch per Chat/Makro nutzbar: /dqf way 45.2 63.8|r")
+
+    local function runCoords()
+        local txt = cInput:GetText() or ""
+        cInput:ClearFocus()
+        local _, msg = ns.ShowCustomCoordsFromText(txt, useSelectedZone)
+        cStatus:SetText(msg or "")
+        updateTargetLabel()
+    end
+    cInput:SetScript("OnEnterPressed", runCoords)
+    cInput:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+
+    local bShow = makeBtn(box, "Auf Karte zeigen", 132, 22)
+    bShow:SetPoint("LEFT", cInput, "RIGHT", 8, 0)
+    bShow:SetScript("OnClick", runCoords)
+
+    local bShare = makeBtn(box, "Im Chat teilen", 118, 22)
+    bShare:SetPoint("TOPLEFT", 12, -58)
+    bShare:SetScript("OnClick", function()
+        if not lastCustomCoord then
+            local ok, msg = ns.ShowCustomCoordsFromText(cInput:GetText() or "", useSelectedZone)
+            cStatus:SetText(msg or "")
+            if not ok then return end
+        end
+        shareCoordInChat(lastCustomCoord)
+    end)
+
+    local bClear = makeBtn(box, "Markierung entfernen", 142, 22)
+    bClear:SetPoint("LEFT", bShare, "RIGHT", 6, 0)
+    bClear:SetScript("OnClick", function()
+        clearCustomCoordPin()
+        cStatus:SetText("|cffaaaaaaKartenmarkierung wurde entfernt.|r")
+    end)
+
+    local bToggleZone = makeBtn(box, "Karte wechseln", 104, 22)
+    bToggleZone:SetPoint("LEFT", bClear, "RIGHT", 6, 0)
+    bToggleZone:SetScript("OnClick", function()
+        useSelectedZone = not useSelectedZone
+        updateTargetLabel()
+    end)
+    bToggleZone:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Zielkarte umschalten", 1, 0.82, 0)
+        GameTooltip:AddLine("Wechselt zwischen deiner aktuellen Karte und dem im Addon ausgewählten Gebiet.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    bToggleZone:SetScript("OnLeave", GameTooltip_Hide)
+
+    local hint = coordsFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    hint:SetPoint("BOTTOMLEFT", 18, 14)
+    hint:SetPoint("RIGHT", -18, 0)
+    hint:SetJustifyH("LEFT")
+    hint:SetText("Strg + Linksklick auf den Pin entfernt ihn · Shift + Klick teilt ihn im Chat")
+
+    coordsFrame:Hide()
+end
+
 local function buildSettingsWindow()
     if settingsFrame then return end
 
@@ -2853,13 +3246,13 @@ local function buildMainWindow()
     rightPanels.summary = buildSummaryPanel(rightHost)
     rightPanels.zone    = buildZonePanel(rightHost)
 
-    -- Fußleiste unten mit 3 Extra-Fenster-Buttons (Dungeon-Quests, Quest prüfen & Einstellungen)
-    openSettingsBtn = makeBtn(frame, ns.ICON_GEAR .. " Einstellungen", 126, 22)
+    -- Fußleiste unten mit 4 Extra-Fenster-Buttons (Koordinaten, Dungeon-Quests, Quest prüfen & Einstellungen)
+    openSettingsBtn = makeBtn(frame, ns.ICON_GEAR .. " Einstellungen", 122, 22)
     openSettingsBtn:SetPoint("BOTTOMRIGHT", -16, 14)
     openSettingsBtn:SetScript("OnClick", function() ns.ToggleSettingsWindow() end)
 
-    openCheckBtn = makeBtn(frame, ns.CHECK_SMALL .. " Quest prüfen", 118, 22)
-    openCheckBtn:SetPoint("RIGHT", openSettingsBtn, "LEFT", -6, 0)
+    openCheckBtn = makeBtn(frame, ns.CHECK_SMALL .. " Quest prüfen", 112, 22)
+    openCheckBtn:SetPoint("RIGHT", openSettingsBtn, "LEFT", -5, 0)
     openCheckBtn:SetScript("OnClick", function() ns.ToggleCheckWindow() end)
     openCheckBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -2869,8 +3262,8 @@ local function buildMainWindow()
     end)
     openCheckBtn:SetScript("OnLeave", GameTooltip_Hide)
 
-    openDungeonsBtn = makeBtn(frame, ns.ICON_DUNGEON .. " Dungeon-Quests", 136, 22)
-    openDungeonsBtn:SetPoint("RIGHT", openCheckBtn, "LEFT", -6, 0)
+    openDungeonsBtn = makeBtn(frame, ns.ICON_DUNGEON .. " Dungeon-Quests", 130, 22)
+    openDungeonsBtn:SetPoint("RIGHT", openCheckBtn, "LEFT", -5, 0)
     openDungeonsBtn:SetScript("OnClick", function() ns.ToggleDungeonsWindow() end)
     openDungeonsBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -2880,9 +3273,20 @@ local function buildMainWindow()
     end)
     openDungeonsBtn:SetScript("OnLeave", GameTooltip_Hide)
 
+    openCoordsBtn = makeBtn(frame, ns.ICON_MAP .. " Koordinaten", 110, 22)
+    openCoordsBtn:SetPoint("RIGHT", openDungeonsBtn, "LEFT", -5, 0)
+    openCoordsBtn:SetScript("OnClick", function() ns.ToggleCoordsWindow() end)
+    openCoordsBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Koordinaten auf der Karte anzeigen", 1, 0.82, 0)
+        GameTooltip:AddLine("Gib beliebige Koordinaten ein (z. B. 45.2, 63.8), um eine Blizzard-Kartenmarkierung bzw. ein X zu setzen und im Chat zu teilen.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    openCoordsBtn:SetScript("OnLeave", GameTooltip_Hide)
+
     footerText = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     footerText:SetPoint("BOTTOMLEFT", 18, 20)
-    footerText:SetPoint("RIGHT", openDungeonsBtn, "LEFT", -10, 0)
+    footerText:SetPoint("RIGHT", openCoordsBtn, "LEFT", -8, 0)
     footerText:SetJustifyH("LEFT")
 
     applyFontSize()
@@ -2894,6 +3298,7 @@ function ns.IsUIShown()
     return (frame and frame:IsShown())
         or (dungeonsFrame and dungeonsFrame:IsShown())
         or (checkFrame and checkFrame:IsShown())
+        or (coordsFrame and coordsFrame:IsShown())
         or (dropsFrame and dropsFrame:IsShown())
         or (settingsFrame and settingsFrame:IsShown())
 end
@@ -2971,6 +3376,22 @@ function ns.ShowDungeonsWindow()
     refreshDungeonsWindow()
 end
 
+function ns.ToggleCoordsWindow()
+    if not DinoQuestfortschrittDB then return end
+    if not coordsFrame then buildCoordsWindow() end
+    if coordsFrame:IsShown() then
+        coordsFrame:Hide()
+    else
+        coordsFrame:Show()
+    end
+end
+
+function ns.ShowCoordsWindow()
+    if not DinoQuestfortschrittDB then return end
+    if not coordsFrame then buildCoordsWindow() end
+    coordsFrame:Show()
+end
+
 function ns.ToggleCheckWindow()
     if not DinoQuestfortschrittDB then return end
     if not checkFrame then buildCheckWindow() end
@@ -3032,6 +3453,9 @@ function ns.ToggleUI(target)
     elseif target == "check" then
         ns.ShowCheckWindow()
         return
+    elseif target == "coords" then
+        ns.ShowCoordsWindow()
+        return
     elseif target == "drops" then
         ns.ShowDropsWindow()
         return
@@ -3058,6 +3482,9 @@ function ns.ShowUI(target)
         return
     elseif target == "check" then
         ns.ShowCheckWindow()
+        return
+    elseif target == "coords" then
+        ns.ShowCoordsWindow()
         return
     elseif target == "drops" then
         ns.ShowDropsWindow()

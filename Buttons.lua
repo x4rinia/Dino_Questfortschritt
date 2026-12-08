@@ -466,6 +466,15 @@ SlashCmdList["DINOQUESTFORTSCHRITT"] = function(msg)
             ns.RefreshUI()
             ns.Print("PvP-Quests ausblenden: " .. (DinoQuestfortschrittDB.settings.hidePvP and "AKTIV" or "INAKTIV"))
         end
+    elseif cmd == "koord" or cmd == "coords" or cmd == "way" or cmd == "pin" or cmd == "koordinaten" then
+        ns.ShowUI("coords")
+    elseif cmd:find("^way%s+") or cmd:find("^coords%s+") or cmd:find("^koord%s+") or cmd:find("^pin%s+") then
+        local rest = raw:gsub("^%S+%s+", "")
+        if ns.ShowCustomCoordsFromText then
+            ns.ShowCustomCoordsFromText(rest)
+        else
+            ns.ShowUI("coords")
+        end
     elseif cmd == "checkall" or cmd == "verify" or cmd == "pruefenalle" or cmd == "allepruefen" then
         ns.VerifyAllOpenQuestsDirect()
     elseif cmd:find("^check%s+") or cmd:find("^test%s+") or cmd:find("^id%s+") or cmd:find("^pruefen%s+") or cmd:find("^prufen%s+") or cmd:find("^%d+$") then

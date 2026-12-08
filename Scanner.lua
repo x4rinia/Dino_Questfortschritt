@@ -484,6 +484,35 @@ local function getNpcZoneCached(npcId)
     return z
 end
 
+function ns.GetUiMapIdForZone(zoneId)
+    if not zoneId or zoneId <= 0 or not ZoneDB or not ZoneDB.GetUiMapIdByAreaId then return nil end
+    local ok, uiMapId = pcall(ZoneDB.GetUiMapIdByAreaId, ZoneDB, zoneId)
+    if ok and uiMapId and uiMapId > 0 then return uiMapId end
+    if ZoneDB.GetDungeonLocation then
+        local okL, locs = pcall(ZoneDB.GetDungeonLocation, ZoneDB, zoneId)
+        if okL and type(locs) == "table" and type(locs[1]) == "table" and locs[1][1] then
+            local okM, mapId = pcall(ZoneDB.GetUiMapIdByAreaId, ZoneDB, locs[1][1])
+            if okM and mapId and mapId > 0 then return mapId end
+        end
+    end
+    return nil
+end
+
+function ns.FindZoneByNameText(text)
+    local q = ns.norm(text or "")
+    if q == "" then return nil end
+    local exact, partial = nil, nil
+    for zId, zRec in pairs(ns.zones) do
+        if zRec.normName == q then
+            exact = zId
+            break
+        elseif not partial and zRec.normName and zRec.normName:find(q, 1, true) then
+            partial = zId
+        end
+    end
+    return exact or partial
+end
+
 function ns.GetZoneIdForUiMap(uiMapId)
     if not uiMapId or not ZoneDB or not ZoneDB.GetAreaIdByUiMapId then return nil end
     local ok, z = pcall(ZoneDB.GetAreaIdByUiMapId, ZoneDB, uiMapId)

@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.11.2"
+ns.VERSION = "1.12.0"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 
@@ -18,6 +18,7 @@ ns.TROPHY_ICON   = "Interface\\Icons\\INV_Misc_Trophy_Argent"
 ns.ICON_TROPHY   = "|TInterface\\Icons\\INV_Misc_Trophy_Argent:13:13:0:0:64:64:5:59:5:59|t"
 ns.ICON_DROPS    = "|TInterface\\GossipFrame\\AvailableQuestIcon:13:13:0:0|t"
 ns.ICON_DUNGEON  = "|TInterface\\Icons\\INV_Misc_Key_03:13:13:0:0:64:64:5:59:5:59|t"
+ns.ICON_MAP      = "|TInterface\\Icons\\INV_Misc_Map_01:13:13:0:0:64:64:5:59:5:59|t"
 ns.ICON_GEAR     = "|TInterface\\Buttons\\UI-OptionsButton:14:14:0:0|t"
 ns.ICON_DOT      = "|TInterface\\Common\\Indicator-Gray:10:10:0:0|t"
 
