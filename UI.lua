@@ -2128,6 +2128,48 @@ local function resetCoordsWindowFields(statusMsg)
     end
 end
 
+local function syncFromBlizzardWaypoint()
+    if not C_Map or type(C_Map.HasUserWaypoint) ~= "function" or type(C_Map.GetUserWaypoint) ~= "function" then
+        return false
+    end
+    if not C_Map.HasUserWaypoint() then
+        if lastCustomCoord and lastCustomCoord.usedBlizzPin then
+            resetCoordsWindowFields("|cffaaaaaaKartenmarkierung wurde entfernt.|r")
+        end
+        return false
+    end
+
+    local ok, pt = pcall(C_Map.GetUserWaypoint)
+    if not ok or type(pt) ~= "table" or not pt.uiMapID or not pt.position then
+        return false
+    end
+    local px, py = pt.position.x, pt.position.y
+    if type(pt.position.GetXY) == "function" then
+        px, py = pt.position:GetXY()
+    end
+    if type(px) ~= "number" or type(py) ~= "number" then return false end
+
+    local x, y = px * 100, py * 100
+    local info = C_Map.GetMapInfo and C_Map.GetMapInfo(pt.uiMapID)
+    local zoneName = (info and info.name) or "Karte"
+
+    lastCustomCoord = {
+        uiMapId      = pt.uiMapID,
+        x            = x,
+        y            = y,
+        zoneName     = zoneName,
+        usedBlizzPin = true,
+    }
+    if coordsInputBox then
+        coordsInputBox:SetText(string.format("%.1f, %.1f", x, y))
+    end
+    if coordsStatusText then
+        coordsStatusText:SetText(string.format("%s Markierung gesetzt: |cffffffff%s|r |cff33ff66(%.1f, %.1f)|r (Blizzard-Pin)",
+            ns.CHECK_SMALL, tostring(zoneName), x, y))
+    end
+    return true
+end
+
 local function clearCustomCoordPin()
     if C_Map and type(C_Map.ClearUserWaypoint) == "function" then
         pcall(C_Map.ClearUserWaypoint)
@@ -2419,17 +2461,13 @@ local function buildCoordsWindow()
         local _, zName = resolveTargetMapForCoords(nil, useSelectedZone)
         targetLbl:SetText(string.format("Zielkarte: |cffffd100%s|r  |cff9d9d9d(oder Gebietsnamen vor die Zahlen schreiben)|r",
             tostring(zName or "Aktuelle Karte")))
-        if lastCustomCoord and lastCustomCoord.usedBlizzPin and C_Map and type(C_Map.HasUserWaypoint) == "function" and not C_Map.HasUserWaypoint() then
-            resetCoordsWindowFields("|cffaaaaaaKartenmarkierung wurde entfernt.|r")
-        end
+        syncFromBlizzardWaypoint()
     end
     coordsFrame:SetScript("OnShow", updateTargetLabel)
     pcall(coordsFrame.RegisterEvent, coordsFrame, "USER_WAYPOINT_UPDATED")
     coordsFrame:SetScript("OnEvent", function(_, evName)
-        if evName == "USER_WAYPOINT_UPDATED" and lastCustomCoord and lastCustomCoord.usedBlizzPin then
-            if C_Map and type(C_Map.HasUserWaypoint) == "function" and not C_Map.HasUserWaypoint() then
-                resetCoordsWindowFields("|cffaaaaaaKartenmarkierung wurde entfernt.|r")
-            end
+        if evName == "USER_WAYPOINT_UPDATED" then
+            syncFromBlizzardWaypoint()
         end
     end)
 
