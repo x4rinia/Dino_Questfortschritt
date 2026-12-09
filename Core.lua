@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.13.0"
+ns.VERSION = "1.14.0"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 
@@ -201,6 +201,7 @@ local DEFAULTS = {
         hideRepeatable       = true,  -- Endlos wiederholbare Ruf-/Abgabe-Quests & Dailies ausblenden
         hideEvents           = true,  -- Saisonale Feiertags-/Weltevent-Quests ausblenden
         countExclusiveAsDone = true,  -- Durch Alternativwahl / Folgequest gesperrte Quests für 100% mitzählen
+        autoSwitchFaction    = true,  -- Beim Einloggen automatisch auf die Fraktion des Charakters umschalten
         onlyCurrentChar      = false, -- Nur aktuellen Charakter statt Fraktions-Sammlung werten
         showMapButton        = true,  -- Schnellbutton am Questlog anzeigen
         fontSize             = 2,     -- 1 = Klein, 2 = Normal, 3 = Groß
@@ -248,7 +249,7 @@ ns.playerRaceMask  = 0
 ns.playerClassMask = 0
 ns.activeQuestLog  = {} -- [questId] = true
 
-function ns.UpdatePlayerInfo()
+function ns.UpdatePlayerInfo(isLogin)
     local name = UnitName("player") or "Unknown"
     local realm = GetRealmName and GetRealmName() or "Realm"
     ns.playerKey = name .. "-" .. realm
@@ -273,7 +274,10 @@ function ns.UpdatePlayerInfo()
     end
 
     if DinoQuestfortschrittDB then
-        if DinoQuestfortschrittDB.ui.viewFaction ~= "Alliance" and DinoQuestfortschrittDB.ui.viewFaction ~= "Horde" then
+        local autoSwitch = DinoQuestfortschrittDB.settings and (DinoQuestfortschrittDB.settings.autoSwitchFaction ~= false)
+        if (isLogin and autoSwitch and (fac == "Alliance" or fac == "Horde"))
+            or (DinoQuestfortschrittDB.ui.viewFaction ~= "Alliance" and DinoQuestfortschrittDB.ui.viewFaction ~= "Horde")
+        then
             DinoQuestfortschrittDB.ui.viewFaction = ns.playerFaction
         end
 
@@ -281,18 +285,19 @@ function ns.UpdatePlayerInfo()
             local chars = DinoQuestfortschrittDB.chars
             local rec = chars[ns.playerKey]
             if not rec then
-                rec = { completed = {} }
+                rec = { completed = {}, manualCompleted = {} }
                 chars[ns.playerKey] = rec
             end
-            rec.name      = name
-            rec.realm     = realm
-            rec.faction   = fac
-            rec.race      = ns.playerRaceName
-            rec.raceMask  = ns.playerRaceMask
-            rec.class     = ns.playerClassName
-            rec.classMask = ns.playerClassMask
-            rec.level     = UnitLevel("player") or 1
-            rec.completed = rec.completed or {}
+            rec.name            = name
+            rec.realm           = realm
+            rec.faction         = fac
+            rec.race            = ns.playerRaceName
+            rec.raceMask        = ns.playerRaceMask
+            rec.class           = ns.playerClassName
+            rec.classMask       = ns.playerClassMask
+            rec.level           = UnitLevel("player") or 1
+            rec.completed       = rec.completed or {}
+            rec.manualCompleted = rec.manualCompleted or {}
 
             -- Zuletzt gespielte Rasse & Klasse dieser Fraktion merken (auch wenn man später die Fraktionsansicht wechselt)
             local fStore = DinoQuestfortschrittDB.factions[fac]
@@ -338,10 +343,16 @@ function ns.UpdateCentaurReputation()
     local gelkisRep = getFactionEarnedValue(92)
     local magramRep = getFactionEarnedValue(93)
     if gelkisRep and magramRep then
+        local clan
         if gelkisRep > magramRep then
-            fStore.centaurClan = "Gelkis"
+            clan = "Gelkis"
         elseif magramRep > gelkisRep then
-            fStore.centaurClan = "Magram"
+            clan = "Magram"
+        end
+        if clan then
+            fStore.centaurClan = clan
+            local charRec = ns.playerKey and DinoQuestfortschrittDB.chars and DinoQuestfortschrittDB.chars[ns.playerKey]
+            if charRec then charRec.centaurClan = clan end
         end
     end
 end
@@ -351,6 +362,12 @@ function ns.GetActiveCentaurClan(faction, compTable)
     faction = faction or ns.GetViewFaction()
     if faction == ns.playerFaction then
         ns.UpdateCentaurReputation()
+        if DinoQuestfortschrittDB and DinoQuestfortschrittDB.settings and DinoQuestfortschrittDB.settings.onlyCurrentChar then
+            local charRec = ns.playerKey and DinoQuestfortschrittDB.chars and DinoQuestfortschrittDB.chars[ns.playerKey]
+            if charRec and (charRec.centaurClan == "Gelkis" or charRec.centaurClan == "Magram") then
+                return charRec.centaurClan, true
+            end
+        end
     end
     local fStore = DinoQuestfortschrittDB and DinoQuestfortschrittDB.factions and DinoQuestfortschrittDB.factions[faction]
     if fStore and (fStore.centaurClan == "Gelkis" or fStore.centaurClan == "Magram") then
@@ -515,12 +532,32 @@ function ns.GetCompletionTable(faction)
     return (db.factions[faction] and db.factions[faction].completed) or {}
 end
 
-function ns.IsManualQuestDone(questId, faction)
+local function getManualCompletedTable(faction, createIfMissing)
     local db = DinoQuestfortschrittDB
-    if not db or not questId then return false end
+    if not db then return nil end
     faction = faction or ns.GetViewFaction()
+    if db.settings and db.settings.onlyCurrentChar then
+        local charRec = ns.playerKey and db.chars and db.chars[ns.playerKey]
+        if charRec and charRec.faction == faction then
+            if createIfMissing and not charRec.manualCompleted then
+                charRec.manualCompleted = {}
+            end
+            return charRec.manualCompleted
+        end
+        return nil
+    end
     local fStore = db.factions and db.factions[faction]
-    return (fStore and fStore.manualCompleted and fStore.manualCompleted[questId]) and true or false
+    if not fStore then return nil end
+    if createIfMissing and not fStore.manualCompleted then
+        fStore.manualCompleted = {}
+    end
+    return fStore.manualCompleted
+end
+
+function ns.IsManualQuestDone(questId, faction)
+    if not questId then return false end
+    local tbl = getManualCompletedTable(faction, false)
+    return (tbl and tbl[questId]) and true or false
 end
 
 local function syncQuestieHiddenState(questId, hideInQuestie)
@@ -542,9 +579,10 @@ function ns.SyncAllManualHiddenToQuestie()
     local hidden = Questie.db.char.hidden
     local qComplete = Questie.db.char.complete or {}
 
-    -- 1. Alle manuell abgehakten Quests dieser Fraktion in Questie verstecken
-    if type(fStore.manualCompleted) == "table" then
-        for qid, isManual in pairs(fStore.manualCompleted) do
+    -- 1. Alle manuell abgehakten Quests dieser Fraktion / dieses Charakters in Questie verstecken
+    local manualTbl = getManualCompletedTable(fac, false)
+    if type(manualTbl) == "table" then
+        for qid, isManual in pairs(manualTbl) do
             if isManual and (not hidden or not hidden[qid]) then
                 syncQuestieHiddenState(qid, true)
             end
@@ -576,20 +614,19 @@ function ns.ToggleManualQuestDone(questId, faction, questName)
         ns.Print(string.format("'%s' (#%d) ist bereits offiziell erledigt.", tostring(questName or "Quest"), questId))
         return false
     end
-    local fStore = db.factions and db.factions[faction]
-    if not fStore then return false end
-    fStore.manualCompleted = fStore.manualCompleted or {}
+    local manualTbl = getManualCompletedTable(faction, true)
+    if not manualTbl then return false end
 
     local nowDone
-    if fStore.manualCompleted[questId] then
-        fStore.manualCompleted[questId] = nil
+    if manualTbl[questId] then
+        manualTbl[questId] = nil
         nowDone = false
         if faction == ns.playerFaction then
             syncQuestieHiddenState(questId, false)
         end
         ns.Print(string.format("Manuelles Häkchen für '%s' (#%d) entfernt (in Questie wieder eingeblendet).", tostring(questName or "Quest"), questId))
     else
-        fStore.manualCompleted[questId] = true
+        manualTbl[questId] = true
         nowDone = true
         if faction == ns.playerFaction then
             syncQuestieHiddenState(questId, true)
@@ -869,7 +906,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
             if DinoQuestfortschrittDB.settings then
                 DinoQuestfortschrittDB.settings.hideSecret = nil
             end
-            ns.UpdatePlayerInfo()
+            ns.UpdatePlayerInfo(true)
             if ns.SetupMinimapButton then ns.SetupMinimapButton() end
             if ns.SetupMapButtons then ns.SetupMapButtons() end
             hookQuestieWhenAvailable()
@@ -879,7 +916,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
             if ns.SetupMapButtons then ns.SetupMapButtons() end
         end
     elseif event == "PLAYER_ENTERING_WORLD" then
-        ns.UpdatePlayerInfo()
+        ns.UpdatePlayerInfo(true)
         if ns.SetupMapButtons then ns.SetupMapButtons() end
         hookQuestieWhenAvailable()
         ns.After(1.5, function()

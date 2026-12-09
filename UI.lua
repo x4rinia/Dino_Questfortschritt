@@ -8,7 +8,7 @@ local DUNG_W, DUNG_H     = 640, 500
 local REPEAT_W, REPEAT_H = 690, 500
 local CHECK_W, CHECK_H   = 560, 485
 local COORDS_W, COORDS_H = 425, 225
-local SET_W, SET_H       = 505, 560
+local SET_W, SET_H       = 505, 586
 local BACKDROP = BackdropTemplateMixin and "BackdropTemplate" or nil
 local FONT_SIZES = { [1] = 10, [2] = 12, [3] = 14 }
 
@@ -3112,9 +3112,14 @@ local function buildSettingsWindow()
             desc  = "Manche Quests sind dauerhaft gesperrt, sobald man einen anderen Weg gewählt hat:\n- Entscheidungspfade (Weg A oder Weg B, z. B. Valik vs. Drop)\n- Breadcrumb-/Hinführungsquests (z. B. 'Sprich mit XYZ'), wenn die Haupt- oder Folgequest schon erledigt ist.\n\nAktiviert (empfohlen) zählen solche gesperrten Quests automatisch als erledigt, damit 100% erreichbar bleiben.",
         },
         {
+            key   = "autoSwitchFaction",
+            label = "Beim Einloggen automatisch zur Fraktion des Charakters wechseln",
+            desc  = "Aktiviert (empfohlen): Loggst du dich mit einem Allianz-Char ein, schaltet das Addon automatisch auf Allianz um und speichert dessen Allianz-Quests. Bei einem Horde-Char schaltet es automatisch auf Horde um.",
+        },
+        {
             key   = "onlyCurrentChar",
-            label = "Nur aktuellen Charakter statt Fraktions-Sammlung zählen",
-            desc  = "Wertet nur die Quests dieses einzelnen Charakters statt aller Charaktere derselben Fraktion.",
+            label = "Pro Charakter getrennt zählen (statt Fraktions-Sammlung)",
+            desc  = "Aktiviert: Jeder Charakter hat seinen eigenen separaten Quest-Fortschritt und eigene manuelle Häkchen.\n\nDeaktiviert (Standard): Alle Allianz-Charaktere zählen gemeinsam für Allianz, alle Horde-Charaktere gemeinsam für Horde.",
         },
         {
             key   = "minimapShow",
@@ -3209,9 +3214,16 @@ function ns.RefreshUI()
             else
                 topBar:SetStatusBarColor(0.20, 0.52, 0.92)
             end
+            local modeLabel = isHorde and "Horde" or "Allianz"
+            if db.settings.onlyCurrentChar and viewFac == ns.playerFaction then
+                local pName = UnitName and UnitName("player") or ""
+                if pName ~= "" then
+                    modeLabel = modeLabel .. " · " .. pName
+                end
+            end
             topBarText:SetText(string.format(
                 "Gesamt (%s):  %d / %d Quests  (%s)   ·   %d / %d Gebiete auf 100%%",
-                isHorde and "Horde" or "Allianz",
+                modeLabel,
                 summary.done, summary.total, ns.FormatPercent(summary.done, summary.total),
                 summary.zonesComplete, summary.zonesTotal
             ))
