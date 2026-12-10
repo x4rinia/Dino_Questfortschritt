@@ -750,7 +750,7 @@ local function refreshSummaryPage(summary)
         local comp = ns.GetCompletionTable(summary.faction)
         for i = 1, #ns.questList do
             local q = ns.questList[i]
-            if ns.IsQuestIncludedForFaction(q, summary.faction) then
+            if (not q.isDungeon) and ns.IsQuestIncludedForFaction(q, summary.faction) then
                 local hit = q.normName:find(gNorm, 1, true)
                     or tostring(q.id) == gNorm
                     or ns.norm(q.zoneName or ""):find(gNorm, 1, true)
@@ -2086,18 +2086,27 @@ local function showBookTooltip(owner, q, vf)
     end
     GameTooltip:AddDoubleLine("Status:", stTxt, 0.78, 0.78, 0.78, r, g, b)
 
-    local locTxt = ns.GetBookLocationText and ns.GetBookLocationText(q) or ""
+    local facTxt, fr, fg, fb = "Beide Fraktionen", 1, 0.85, 0.3
+    if q.faction == "Horde" then
+        facTxt, fr, fg, fb = "Nur Horde", 1, 0.35, 0.35
+    elseif q.faction == "Alliance" then
+        facTxt, fr, fg, fb = "Nur Allianz", 0.35, 0.68, 1
+    end
+    GameTooltip:AddDoubleLine("Fraktion:", facTxt, 0.78, 0.78, 0.78, fr, fg, fb)
+
+    local locTxt = ns.GetBookLocationText and ns.GetBookLocationText(q, vf) or ""
     if q.starterObjId then
         GameTooltip:AddDoubleLine("Fundort des Buches:", locTxt ~= "" and locTxt or "Welt", 0.78, 0.78, 0.78, 0.45, 0.90, 1)
     else
         GameTooltip:AddDoubleLine("Typ:", "Bücherei-Meilenstein", 0.78, 0.78, 0.78, 0.75, 0.65, 1)
     end
 
-    local npcName = q.starterNpcId and ns.GetNpcName and ns.GetNpcName(q.starterNpcId) or nil
+    local libCity = (vf == "Horde") and "Unterstadt (Bibliothek)" or "Sturmwind (Bibliothek)"
+    local npcName = (vf == ns.playerFaction and q.starterNpcId and ns.GetNpcName) and ns.GetNpcName(q.starterNpcId) or nil
     if npcName then
-        GameTooltip:AddDoubleLine("Abgabe (Bücherei):", string.format("%s (%s)", npcName, q.zoneName or "Bücherei"), 0.78, 0.78, 0.78, 0.9, 0.9, 0.9)
+        GameTooltip:AddDoubleLine("Abgabe (Bücherei):", string.format("%s · %s", npcName, libCity), 0.78, 0.78, 0.78, 0.9, 0.9, 0.9)
     else
-        GameTooltip:AddDoubleLine("Abgabe (Bücherei):", q.zoneName or "Unterstadt / Sturmwind", 0.78, 0.78, 0.78, 0.9, 0.9, 0.9)
+        GameTooltip:AddDoubleLine("Abgabe (Bücherei):", libCity, 0.78, 0.78, 0.78, 0.9, 0.9, 0.9)
     end
 
     if q.objectivesText and q.objectivesText ~= "" then
@@ -2136,6 +2145,7 @@ local function updateBooksRows()
     if not booksScroll then return end
     FauxScrollFrame_Update(booksScroll, #booksRowsData, BOOKS_NUM_ROWS, BOOKS_ROW_H)
     local offset = FauxScrollFrame_GetOffset(booksScroll)
+    local vf = ns.GetViewFaction()
 
     for i = 1, BOOKS_NUM_ROWS do
         local r = booksRowsUI[i]
@@ -2147,10 +2157,18 @@ local function updateBooksRows()
             r:Show()
             local q = d.quest
             local isDone = ns.IsStatusDone(d.status)
+            local cross = ns.GetCrossTerritoryKind and ns.GetCrossTerritoryKind(q.zoneTerritory, vf) or nil
             local col = isDone and "|cff80e88f"
                 or (d.status == "active" and "|cffffe066")
+                or (cross == "Alliance" and "|cff9ecbff")
+                or (cross == "Horde" and "|cffffb3b3")
                 or "|cffffffff"
             local tag = (not q.starterObjId) and " |cffb89cff[Meilenstein]|r" or ""
+            if cross == "Alliance" then
+                tag = tag .. " |cff70b8ff[Allianz-Gebiet]|r"
+            elseif cross == "Horde" then
+                tag = tag .. " |cffff7575[Horde-Gebiet]|r"
+            end
 
             r.left:SetText(string.format("%s |cff999999[%d]|r %s%s|r%s",
                 statusIcon(d.status), q.level or 0, col, q.name or "Quest", tag))
@@ -2192,7 +2210,7 @@ local function refreshBooksWindow()
             if isDone then doneAll = doneAll + 1 end
 
             if (flt == "all") or (flt == "missing" and not isDone) or (flt == "completed" and isDone) then
-                local locTxt = ns.GetBookLocationText and ns.GetBookLocationText(q) or ""
+                local locTxt = ns.GetBookLocationText and ns.GetBookLocationText(q, vf) or ""
                 local match = (qNorm == "")
                     or (q.normName and q.normName:find(qNorm, 1, true))
                     or (ns.norm(locTxt):find(qNorm, 1, true))
@@ -4183,7 +4201,7 @@ local function buildMainWindow()
     openDungeonsBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine("Dungeon-Quests & Karten-Startpunkte", 1, 0.82, 0)
-        GameTooltip:AddLine("Öffnet das eigene Fenster mit allen Dungeon-Quests (nach Stufe geordnet). Per Klick siehst du auf der Weltkarte, wo die Quest beginnt.", 1, 1, 1, true)
+        GameTooltip:AddLine("Öffnet das eigene Fenster mit allen Dungeon-Quests (nach Stufe geordnet, getrennt vom 100%-Gebietsfortschritt). Per Klick siehst du auf der Weltkarte, wo die Quest beginnt.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     openDungeonsBtn:SetScript("OnLeave", GameTooltip_Hide)

@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.15.0"
+ns.VERSION = "1.15.1"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 
@@ -789,17 +789,22 @@ function ns.VerifyAllOpenQuestsDirect()
     fStore.completed  = fStore.completed or {}
 
     local found = 0
-    for i = 1, #ns.questList do
-        local q = ns.questList[i]
-        if (q.faction == "Both" or q.faction == fac) and not fStore.completed[q.id] then
-            if isBlizzardQuestFlaggedCompleted(q.id) == true then
-                charRec.completed[q.id] = true
-                fStore.completed[q.id]  = true
-                if fStore.manualCompleted then fStore.manualCompleted[q.id] = nil end
-                found = found + 1
+    local function checkList(list)
+        if type(list) ~= "table" then return end
+        for i = 1, #list do
+            local q = list[i]
+            if (q.faction == "Both" or q.faction == fac) and not fStore.completed[q.id] then
+                if isBlizzardQuestFlaggedCompleted(q.id) == true then
+                    charRec.completed[q.id] = true
+                    fStore.completed[q.id]  = true
+                    if fStore.manualCompleted then fStore.manualCompleted[q.id] = nil end
+                    found = found + 1
+                end
             end
         end
     end
+    checkList(ns.questList)
+    checkList(ns.books)
 
     if found > 0 then
         if ns.InvalidateStats then ns.InvalidateStats() end

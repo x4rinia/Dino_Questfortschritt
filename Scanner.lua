@@ -239,6 +239,15 @@ local LIBRARY_NPC_IDS = {
     [211022] = true, -- Owen Thadd (Unterstadt)
     [211033] = true, -- Garion Wendell (Sturmwind)
 }
+-- Strikt fraktionsgebundene Bücherei-Quests (alle übrigen Bücherei-Quests sind für beide Fraktionen verfügbar)
+local LIBRARY_BOOK_FACTION = {
+    [79091] = "Alliance", -- Archmage Antonidas: The Unabridged Autobiography (Eisenschmiede)
+    [79092] = "Alliance", -- Archmage Theocritus' Research Journal (Wald von Elwynn)
+    [79093] = "Alliance", -- Rumi of Gnomeregan: The Collected Works (Loch Modan / Westfall)
+    [79094] = "Horde",    -- The Lessons of Ta'zo (Orgrimmar)
+    [79095] = "Horde",    -- The Apothecary's Metaphysical Primer (Tirisfal)
+    [79096] = "Horde",    -- Ataeric: On Arcane Curiosities (Silberwald)
+}
 
 local function hasAnyLibraryNpc(npcList)
     if type(npcList) ~= "table" then return false end
@@ -1016,11 +1025,24 @@ function ns.StartScanner()
                         local reqRaces   = QueryQuest(qid, "requiredRaces") or 0
                         local repReward  = QueryQuest(qid, "reputationReward")
                         local objText    = QueryQuest(qid, "objectivesText")
-                        local faction    = LIBRARY_BOOK_QUEST_IDS[qid] and "Both" or classifyQuestFaction(reqRaces, startedBy, finishedBy, zoneId)
+                        local faction    = LIBRARY_BOOK_FACTION[qid]
+                        if not faction then
+                            if LIBRARY_BOOK_QUEST_IDS[qid] then
+                                if qid ~= 84394 and reqRaces and reqRaces > 0 then
+                                    faction = classifyQuestFaction(reqRaces, nil, nil, 0)
+                                else
+                                    faction = "Both"
+                                end
+                            else
+                                faction = classifyQuestFaction(reqRaces, startedBy, finishedBy, zoneId)
+                            end
+                        end
                         local zMeta      = resolveZoneMeta(zoneId)
                         local starterNpcId   = (type(startedBy) == "table" and type(startedBy[1]) == "table" and startedBy[1][1]) or nil
                         local starterObjId   = (type(startedBy) == "table" and type(startedBy[2]) == "table" and startedBy[2][1]) or nil
                         local starterItemIds = (type(startedBy) == "table" and type(startedBy[3]) == "table" and #startedBy[3] > 0) and startedBy[3] or nil
+                        local objZone        = starterObjId and ns.GetObjectPrimarySpawn(starterObjId) or nil
+                        local bookZoneTerritory = objZone and ZONE_TERRITORY[objZone] or nil
 
                         local bRec = {
                             id             = qid,
@@ -1033,6 +1055,7 @@ function ns.StartScanner()
                             faction        = faction,
                             zoneId         = zoneId,
                             zoneName       = zMeta.name,
+                            zoneTerritory  = bookZoneTerritory,
                             normZone       = ns.norm(zMeta.name),
                             catId          = zMeta.catId,
                             catName        = zMeta.catName,
@@ -1368,36 +1391,38 @@ function ns.FinalizeScan()
 
     local catMap = {}
     for _, q in ipairs(ns.questList) do
-        local zRec = ns.zones[q.zoneId]
-        if not zRec then
-            zRec = {
-                id        = q.zoneId,
-                name      = q.zoneName,
-                normName  = ns.norm(q.zoneName),
-                territory = ZONE_TERRITORY[q.zoneId],
-                catId     = q.catId,
-                catName   = q.catName,
-                minLevel  = 999,
-                maxLevel  = 0,
-                sumLevel  = 0,
-                quests    = {},
-            }
-            ns.zones[q.zoneId] = zRec
+        if not q.isDungeon then
+            local zRec = ns.zones[q.zoneId]
+            if not zRec then
+                zRec = {
+                    id        = q.zoneId,
+                    name      = q.zoneName,
+                    normName  = ns.norm(q.zoneName),
+                    territory = ZONE_TERRITORY[q.zoneId],
+                    catId     = q.catId,
+                    catName   = q.catName,
+                    minLevel  = 999,
+                    maxLevel  = 0,
+                    sumLevel  = 0,
+                    quests    = {},
+                }
+                ns.zones[q.zoneId] = zRec
 
-            local cRec = catMap[q.catId]
-            if not cRec then
-                cRec = { id = q.catId, name = q.catName, zones = {} }
-                catMap[q.catId] = cRec
+                local cRec = catMap[q.catId]
+                if not cRec then
+                    cRec = { id = q.catId, name = q.catName, zones = {} }
+                    catMap[q.catId] = cRec
+                end
+                cRec.zones[#cRec.zones + 1] = zRec
             end
-            cRec.zones[#cRec.zones + 1] = zRec
+            local ql = q.level or 0
+            if ql > 0 then
+                if ql < zRec.minLevel then zRec.minLevel = ql end
+                if ql > zRec.maxLevel then zRec.maxLevel = ql end
+                zRec.sumLevel = zRec.sumLevel + ql
+            end
+            zRec.quests[#zRec.quests + 1] = q
         end
-        local ql = q.level or 0
-        if ql > 0 then
-            if ql < zRec.minLevel then zRec.minLevel = ql end
-            if ql > zRec.maxLevel then zRec.maxLevel = ql end
-            zRec.sumLevel = zRec.sumLevel + ql
-        end
-        zRec.quests[#zRec.quests + 1] = q
     end
     for _, zRec in pairs(ns.zones) do
         if zRec.minLevel == 999 then zRec.minLevel = 1 end
@@ -1697,38 +1722,40 @@ function ns.GetFactionSummary(faction)
     local s = DinoQuestfortschrittDB and DinoQuestfortschrittDB.settings
     for i = 1, #ns.questList do
         local q = ns.questList[i]
-        if (q.faction == "Both" or q.faction == faction) and s and s.hidePvP and q.isPvP then
-            pvpHidden = pvpHidden + 1
-        end
-        if ns.IsQuestIncludedForFaction(q, faction) then
-            local st = ns.GetQuestStatus(q, faction, comp)
-            local isDone = ns.IsStatusDone(st)
-            local isAct  = (st == "active")
-
-            total = total + 1
-            if isDone then done = done + 1 end
-            if isAct then active = active + 1 end
-
-            local zs = byZone[q.zoneId]
-            if not zs then
-                zs = { done = 0, total = 0, active = 0, missing = 0 }
-                byZone[q.zoneId] = zs
+        if not q.isDungeon then
+            if (q.faction == "Both" or q.faction == faction) and s and s.hidePvP and q.isPvP then
+                pvpHidden = pvpHidden + 1
             end
-            zs.total = zs.total + 1
-            if isDone then
-                zs.done = zs.done + 1
-            else
-                zs.missing = zs.missing + 1
-                if isAct then zs.active = zs.active + 1 end
-            end
+            if ns.IsQuestIncludedForFaction(q, faction) then
+                local st = ns.GetQuestStatus(q, faction, comp)
+                local isDone = ns.IsStatusDone(st)
+                local isAct  = (st == "active")
 
-            local cs = byCat[q.catId]
-            if not cs then
-                cs = { done = 0, total = 0, zonesComplete = 0, zonesTotal = 0 }
-                byCat[q.catId] = cs
+                total = total + 1
+                if isDone then done = done + 1 end
+                if isAct then active = active + 1 end
+
+                local zs = byZone[q.zoneId]
+                if not zs then
+                    zs = { done = 0, total = 0, active = 0, missing = 0 }
+                    byZone[q.zoneId] = zs
+                end
+                zs.total = zs.total + 1
+                if isDone then
+                    zs.done = zs.done + 1
+                else
+                    zs.missing = zs.missing + 1
+                    if isAct then zs.active = zs.active + 1 end
+                end
+
+                local cs = byCat[q.catId]
+                if not cs then
+                    cs = { done = 0, total = 0, zonesComplete = 0, zonesTotal = 0 }
+                    byCat[q.catId] = cs
+                end
+                cs.total = cs.total + 1
+                if isDone then cs.done = cs.done + 1 end
             end
-            cs.total = cs.total + 1
-            if isDone then cs.done = cs.done + 1 end
         end
     end
 
@@ -1888,7 +1915,7 @@ local function resolveOutdoorCoords(areaId, x, y, fallbackDungeonId)
     return nil
 end
 
-function ns.GetBookLocationText(q)
+function ns.GetBookLocationText(q, faction)
     if not q then return "" end
     if q.starterObjId then
         local zId, x, y = ns.GetObjectPrimarySpawn(q.starterObjId)
@@ -1899,7 +1926,8 @@ function ns.GetBookLocationText(q)
         local oName = ns.GetObjectName(q.starterObjId)
         return oName or (zName ~= "" and zName or "Welt")
     end
-    return "Bücherei (" .. (q.zoneName or "Hauptstadt") .. ")"
+    local vf = faction or (ns.GetViewFaction and ns.GetViewFaction()) or "Alliance"
+    return "Bücherei (" .. (vf == "Horde" and "Unterstadt" or "Sturmwind") .. ")"
 end
 
 -- Liefert { uiMapId, areaId, zoneName, x, y, inDungeon, giverName, kind, summaryText } für den Queststart
