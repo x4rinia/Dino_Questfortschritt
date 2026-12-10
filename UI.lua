@@ -6,15 +6,16 @@ local W, H = 840, 590
 local DROPS_W, DROPS_H   = 620, 470
 local DUNG_W, DUNG_H     = 640, 500
 local REPEAT_W, REPEAT_H = 690, 500
+local BOOKS_W, BOOKS_H   = 680, 500
 local CHECK_W, CHECK_H   = 560, 485
 local COORDS_W, COORDS_H = 425, 225
-local SET_W, SET_H       = 505, 586
+local SET_W, SET_H       = 505, 562
 local BACKDROP = BackdropTemplateMixin and "BackdropTemplate" or nil
 local FONT_SIZES = { [1] = 10, [2] = 12, [3] = 14 }
 
--- Getrennte Fenster: Hauptfenster (Erfolge), Wiederholbare Quests, Dungeon-Quests, Quest prüfen, Koordinaten, Quest-Drops (optional per /dqf drops), Einstellungen
-local frame, repeatFrame, dungeonsFrame, checkFrame, coordsFrame, dropsFrame, settingsFrame
-local topBar, topBarText, topSubText, gesamtBtn, openCoordsBtn, openRepeatBtn, openDungeonsBtn, openCheckBtn, openSettingsBtn
+-- Getrennte Fenster: Hauptfenster (Erfolge), Wiederholbare Quests, Bücher, Dungeon-Quests, Quest prüfen, Koordinaten, Quest-Drops (optional per /dqf drops), Einstellungen
+local frame, repeatFrame, booksFrame, dungeonsFrame, checkFrame, coordsFrame, dropsFrame, settingsFrame
+local topBar, topBarText, topSubText, gesamtBtn, openCoordsBtn, openBooksBtn, openRepeatBtn, openDungeonsBtn, openCheckBtn, openSettingsBtn
 local fontButtons = {}
 
 -- Hauptfenster-Elemente
@@ -61,6 +62,13 @@ local repeatSearchTxt            = ""
 local repeatFilterBtns           = {}
 local repeatCountText
 
+-- Extra-Fenster: Bücherei-Quests (WoW Forever Bibliothek)
+local booksScroll, booksRowsUI   = nil, {}
+local booksRowsData              = {}
+local booksSearchTxt             = ""
+local booksFilterBtns            = {}
+local booksBar, booksBarText, booksCountText
+
 -- Extra-Fenster: Einstellungen & Quest prüfen (inkl. Taschen-Quest-Items)
 local settingsChecks    = {}
 local factionChoiceBtns = {}
@@ -75,6 +83,7 @@ local GLOBAL_ROW_H, GLOBAL_NUM_ROWS = 22, 15
 local DROP_ROW_H, DROP_NUM_ROWS     = 24, 14
 local DUNG_ROW_H, DUNG_NUM_ROWS     = 22, 16
 local REPEAT_ROW_H, REPEAT_NUM_ROWS = 24, 15
+local BOOKS_ROW_H, BOOKS_NUM_ROWS   = 24, 14
 local BAG_ROW_H, BAG_NUM_ROWS       = 24, 9
 
 -- ------------------------------------------------------------------ Basis-Helfer
@@ -216,6 +225,10 @@ local function applyFontSize()
     for _, r in ipairs(repeatRowsUI) do
         if r.left then r.left:SetFont(face, sz, flags) end
         if r.mid then r.mid:SetFont(face, math.max(9, sz - 1), flags) end
+        if r.right then r.right:SetFont(face, math.max(9, sz - 1), flags) end
+    end
+    for _, r in ipairs(booksRowsUI) do
+        if r.left then r.left:SetFont(face, sz, flags) end
         if r.right then r.right:SetFont(face, math.max(9, sz - 1), flags) end
     end
     for _, r in ipairs(bagRowsUI) do
@@ -1735,6 +1748,11 @@ local function showRepeatableTooltip(owner, q)
     elseif q.isCraftingWrit then kindTxt = "Handwerksverfügung"
     end
     GameTooltip:AddDoubleLine("Typ:", kindTxt, 0.78, 0.78, 0.78, 0.45, 0.85, 1)
+    local vf = ns.GetViewFaction()
+    local comp = ns.GetCompletionTable and ns.GetCompletionTable(vf) or {}
+    if comp[q.id] then
+        GameTooltip:AddDoubleLine("Status:", "Bereits mind. 1x erledigt (wiederholbar)", 0.78, 0.78, 0.78, 0.25, 1, 0.45)
+    end
     GameTooltip:AddDoubleLine("Gebiet:", q.zoneName or "Unbekannt", 0.78, 0.78, 0.78, 1, 1, 1)
 
     local starter = ns.GetQuestStarterText and ns.GetQuestStarterText(q) or ""
@@ -1787,6 +1805,8 @@ local function updateRepeatRows()
     if not repeatScroll then return end
     FauxScrollFrame_Update(repeatScroll, #repeatRowsData, REPEAT_NUM_ROWS, REPEAT_ROW_H)
     local offset = FauxScrollFrame_GetOffset(repeatScroll)
+    local vf = ns.GetViewFaction()
+    local comp = ns.GetCompletionTable and ns.GetCompletionTable(vf) or {}
 
     for i = 1, REPEAT_NUM_ROWS do
         local r = repeatRowsUI[i]
@@ -1797,16 +1817,21 @@ local function updateRepeatRows()
             r.quest = q
             r:Show()
 
+            local doneOnce = comp[q.id] and true or false
+            local icon = doneOnce and ns.CHECK or ns.ICON_REPEAT
+            local col = doneOnce and "|cff80e88f" or "|cffffffff"
+
             local tag = ""
-            if q.isDaily then tag = " |cff33ccff[Täglich]|r"
+            if q.isCraftingWrit then tag = " |cffdeb887[Verfügung]|r"
+            elseif q.isDaily then tag = " |cff33ccff[Täglich]|r"
             elseif q.isWeekly then tag = " |cff9966ff[Wöch.]|r"
             elseif q.isMonthly then tag = " |cffcc99ff[Monatl.]|r"
             elseif q.isEvent then tag = " |cffff99cc[Event]|r"
             elseif q.isPvP then tag = " |cffff6666[PvP]|r"
             end
 
-            r.left:SetText(string.format("%s |cff999999[%d]|r |cffffffff%s|r%s",
-                ns.ICON_REPEAT, q.level or 0, q.name or "Quest", tag))
+            r.left:SetText(string.format("%s |cff999999[%d]|r %s%s|r%s",
+                icon, q.level or 0, col, q.name or "Quest", tag))
             r.mid:SetText("|cffbbbbbb" .. (q.zoneName or "Unbekannt") .. "|r")
             r.right:SetText(formatRepeatableRewardShort(q))
         end
@@ -1833,7 +1858,7 @@ local function refreshRepeatWindow()
     end
 
     wipe(repeatRowsData)
-    local totalAll, totalRep, totalDaily, totalGold = 0, 0, 0, 0
+    local totalAll, totalRep, totalDaily, totalWrit, totalGold = 0, 0, 0, 0, 0
 
     for i = 1, #ns.repeatables do
         local q = ns.repeatables[i]
@@ -1843,14 +1868,17 @@ local function refreshRepeatWindow()
             totalAll = totalAll + 1
             local hasRep = (type(q.repReward) == "table" and #q.repReward > 0)
             local hasDaily = (q.isDaily or q.isWeekly or q.isMonthly) and true or false
+            local hasWrit = q.isCraftingWrit and true or false
             local hasGold = (ns.GetKnownQuestGold and ns.GetKnownQuestGold(q.id)) and true or false
             if hasRep then totalRep = totalRep + 1 end
             if hasDaily then totalDaily = totalDaily + 1 end
+            if hasWrit then totalWrit = totalWrit + 1 end
             if hasGold then totalGold = totalGold + 1 end
 
             local passFlt = (flt == "all")
                 or (flt == "rep" and hasRep)
                 or (flt == "daily" and hasDaily)
+                or (flt == "writ" and hasWrit)
                 or (flt == "gold" and hasGold)
 
             if passFlt then
@@ -1879,8 +1907,8 @@ local function refreshRepeatWindow()
 
     if repeatCountText then
         repeatCountText:SetText(string.format(
-            "%s: |cffffffff%d|r angezeigt (Gesamt: %d · Mit Ruf: |cff66e0ff%d|r · Täglich/Wöch.: %d · Gold erfasst: |cffffd700%d|r) · Linksklick: Karte · Rechtsklick: Wowhead",
-            ns.GetFactionLabel(vf), #repeatRowsData, totalAll, totalRep, totalDaily, totalGold
+            "%s: |cffffffff%d|r angezeigt (Gesamt: %d · Ruf: |cff66e0ff%d|r · Tägl.: %d · Verfügungen: |cffdeb887%d|r · Gold: |cffffd700%d|r) · Linksklick: Karte",
+            ns.GetFactionLabel(vf), #repeatRowsData, totalAll, totalRep, totalDaily, totalWrit, totalGold
         ))
     end
     updateRepeatRows()
@@ -1908,11 +1936,11 @@ local function buildRepeatWindow()
 
     local hdr = repeatFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     hdr:SetPoint("TOPLEFT", 18, -14)
-    hdr:SetText(ns.ICON_REPEAT .. " Wiederholbare Quests (Ruf & Gold)")
+    hdr:SetText(ns.ICON_REPEAT .. " Wiederholbare Quests & Verfügungen")
 
     local sub = repeatFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     sub:SetPoint("TOPLEFT", 18, -34)
-    sub:SetText("Übersicht aller wiederholbaren Quests & Ruf-Abgaben in WoW Forever · Zählen nicht für 100%-Gebiete")
+    sub:SetText("Übersicht aller wiederholbaren Quests, Handwerksverfügungen & Ruf-Abgaben · Grüner Haken = mind. 1x erledigt")
 
     local function setRF(f)
         DinoQuestfortschrittDB.ui.repeatFilter = f
@@ -1920,25 +1948,29 @@ local function buildRepeatWindow()
         refreshRepeatWindow()
     end
 
-    local bAll = makeBtn(repeatFrame, "Alle", 56, 20)
+    local bAll = makeBtn(repeatFrame, "Alle", 48, 20)
     bAll:SetPoint("TOPLEFT", 18, -54)
     bAll:SetScript("OnClick", function() setRF("all") end)
 
-    local bRep = makeBtn(repeatFrame, "Mit Ruf", 74, 20)
+    local bRep = makeBtn(repeatFrame, "Mit Ruf", 66, 20)
     bRep:SetPoint("LEFT", bAll, "RIGHT", 4, 0)
     bRep:SetScript("OnClick", function() setRF("rep") end)
 
-    local bDaily = makeBtn(repeatFrame, "Täglich / Wöch.", 112, 20)
+    local bDaily = makeBtn(repeatFrame, "Täglich/Wöch.", 98, 20)
     bDaily:SetPoint("LEFT", bRep, "RIGHT", 4, 0)
     bDaily:SetScript("OnClick", function() setRF("daily") end)
 
-    local bGold = makeBtn(repeatFrame, "Mit Gold", 74, 20)
-    bGold:SetPoint("LEFT", bDaily, "RIGHT", 4, 0)
+    local bWrit = makeBtn(repeatFrame, "Verfügungen", 90, 20)
+    bWrit:SetPoint("LEFT", bDaily, "RIGHT", 4, 0)
+    bWrit:SetScript("OnClick", function() setRF("writ") end)
+
+    local bGold = makeBtn(repeatFrame, "Mit Gold", 66, 20)
+    bGold:SetPoint("LEFT", bWrit, "RIGHT", 4, 0)
     bGold:SetScript("OnClick", function() setRF("gold") end)
 
-    repeatFilterBtns = { all = bAll, rep = bRep, daily = bDaily, gold = bGold }
+    repeatFilterBtns = { all = bAll, rep = bRep, daily = bDaily, writ = bWrit, gold = bGold }
 
-    local sb = makeSearchBox(repeatFrame, "DinoQFRepeatSearch", 220, "Quest, Gebiet, Fraktion...", function(txt)
+    local sb = makeSearchBox(repeatFrame, "DinoQFRepeatSearch", 210, "Quest, Gebiet, Fraktion...", function(txt)
         repeatSearchTxt = txt
         resetScroll(repeatScroll)
         refreshRepeatWindow()
@@ -2033,6 +2065,325 @@ local function buildRepeatWindow()
 
     applyFontSize()
     repeatFrame:Hide()
+end
+
+-- ------------------------------------------------------------------ Extra-Fenster: Bücherei-Quests (WoW Forever Bibliothek)
+local function showBookTooltip(owner, q, vf)
+    if not q then return end
+    local st = ns.GetQuestStatus and ns.GetQuestStatus(q, vf) or "incomplete"
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:AddDoubleLine(
+        string.format("[%d] %s", q.level or 0, q.name or "Quest"),
+        "#" .. tostring(q.id or 0),
+        1, 0.82, 0, 0.65, 0.65, 0.65
+    )
+
+    local stTxt, r, g, b = "Fehlt noch", 1, 0.35, 0.35
+    if st == "completed" then stTxt, r, g, b = "Erledigt", 0.25, 1, 0.45
+    elseif st == "manual_completed" then stTxt, r, g, b = "Manuell abgehakt", 0.25, 1, 0.45
+    elseif st == "alt_completed" then stTxt, r, g, b = "Alternativpfad erledigt", 0.25, 1, 0.45
+    elseif st == "active" then stTxt, r, g, b = "Aktiv im Questlog", 1, 0.82, 0
+    end
+    GameTooltip:AddDoubleLine("Status:", stTxt, 0.78, 0.78, 0.78, r, g, b)
+
+    local locTxt = ns.GetBookLocationText and ns.GetBookLocationText(q) or ""
+    if q.starterObjId then
+        GameTooltip:AddDoubleLine("Fundort des Buches:", locTxt ~= "" and locTxt or "Welt", 0.78, 0.78, 0.78, 0.45, 0.90, 1)
+    else
+        GameTooltip:AddDoubleLine("Typ:", "Bücherei-Meilenstein", 0.78, 0.78, 0.78, 0.75, 0.65, 1)
+    end
+
+    local npcName = q.starterNpcId and ns.GetNpcName and ns.GetNpcName(q.starterNpcId) or nil
+    if npcName then
+        GameTooltip:AddDoubleLine("Abgabe (Bücherei):", string.format("%s (%s)", npcName, q.zoneName or "Bücherei"), 0.78, 0.78, 0.78, 0.9, 0.9, 0.9)
+    else
+        GameTooltip:AddDoubleLine("Abgabe (Bücherei):", q.zoneName or "Unterstadt / Sturmwind", 0.78, 0.78, 0.78, 0.9, 0.9, 0.9)
+    end
+
+    if q.objectivesText and q.objectivesText ~= "" then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Hinweis / Aufgabe:", 1, 0.82, 0)
+        GameTooltip:AddLine("  " .. q.objectivesText, 0.9, 0.9, 0.9, true)
+    end
+
+    if type(q.repReward) == "table" and #q.repReward > 0 then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Ruf-Belohnung:", 0.45, 0.88, 1)
+        for i = 1, #q.repReward do
+            local pair = q.repReward[i]
+            if type(pair) == "table" and pair[1] and pair[2] and pair[2] ~= 0 then
+                local fName = ns.GetReputationName and ns.GetReputationName(pair[1]) or ("Fraktion #" .. tostring(pair[1]))
+                local sign = pair[2] > 0 and "+" or ""
+                GameTooltip:AddLine(string.format("  %s%d %s", sign, pair[2], fName), 0.35, 1, 0.55)
+            end
+        end
+    end
+
+    local gold = ns.GetKnownQuestGold and ns.GetKnownQuestGold(q.id) or nil
+    if gold and gold > 0 then
+        GameTooltip:AddDoubleLine("Gold-Belohnung:", ns.FormatMoney(gold), 1, 0.85, 0.2, 1, 1, 1)
+    end
+
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine("Linksklick: Buch-Fundort / Bücherei auf der Karte zeigen", 0.35, 0.85, 1)
+    GameTooltip:AddLine("Rechtsklick: Quest manuell abhaken", 0.4, 1, 0.6)
+    GameTooltip:AddLine("Strg+Linksklick: Wowhead-Link (Forever) öffnen", 0.75, 0.65, 1)
+    GameTooltip:AddLine("Shift-Klick: Quest in den Chat verlinken", 0.65, 0.75, 0.95)
+    GameTooltip:Show()
+end
+
+local function updateBooksRows()
+    if not booksScroll then return end
+    FauxScrollFrame_Update(booksScroll, #booksRowsData, BOOKS_NUM_ROWS, BOOKS_ROW_H)
+    local offset = FauxScrollFrame_GetOffset(booksScroll)
+
+    for i = 1, BOOKS_NUM_ROWS do
+        local r = booksRowsUI[i]
+        local d = booksRowsData[i + offset]
+        if not d then
+            r:Hide()
+        else
+            r.data = d
+            r:Show()
+            local q = d.quest
+            local isDone = ns.IsStatusDone(d.status)
+            local col = isDone and "|cff80e88f"
+                or (d.status == "active" and "|cffffe066")
+                or "|cffffffff"
+            local tag = (not q.starterObjId) and " |cffb89cff[Meilenstein]|r" or ""
+
+            r.left:SetText(string.format("%s |cff999999[%d]|r %s%s|r%s",
+                statusIcon(d.status), q.level or 0, col, q.name or "Quest", tag))
+            r.right:SetText("|cffbbbbbb" .. (d.locText or "") .. "|r")
+        end
+    end
+end
+
+local function refreshBooksWindow()
+    if not booksFrame or not booksFrame:IsShown() then return end
+    if not ns.scannerReady then
+        wipe(booksRowsData)
+        if booksBarText then booksBarText:SetText("Datenbank wird geladen...") end
+        if booksCountText then booksCountText:SetText("") end
+        updateBooksRows()
+        return
+    end
+
+    local db = DinoQuestfortschrittDB
+    local vf = ns.GetViewFaction()
+    local isHorde = (vf == "Horde")
+    local comp = ns.GetCompletionTable(vf)
+    local flt = (db.ui and db.ui.booksFilter) or "missing"
+    local qNorm = ns.norm(booksSearchTxt)
+
+    for k, b in pairs(booksFilterBtns) do
+        if k == flt then b:LockHighlight() else b:UnlockHighlight() end
+    end
+
+    wipe(booksRowsData)
+    local totalAll, doneAll = 0, 0
+
+    for i = 1, #ns.books do
+        local q = ns.books[i]
+        if q.faction == "Both" or q.faction == vf then
+            totalAll = totalAll + 1
+            local st = ns.GetQuestStatus(q, vf, comp)
+            local isDone = ns.IsStatusDone(st)
+            if isDone then doneAll = doneAll + 1 end
+
+            if (flt == "all") or (flt == "missing" and not isDone) or (flt == "completed" and isDone) then
+                local locTxt = ns.GetBookLocationText and ns.GetBookLocationText(q) or ""
+                local match = (qNorm == "")
+                    or (q.normName and q.normName:find(qNorm, 1, true))
+                    or (ns.norm(locTxt):find(qNorm, 1, true))
+                    or tostring(q.id) == qNorm
+                if match then
+                    booksRowsData[#booksRowsData + 1] = {
+                        quest   = q,
+                        status  = st,
+                        locText = locTxt,
+                    }
+                end
+            end
+        end
+    end
+
+    if booksBar then
+        booksBar:SetMinMaxValues(0, math.max(1, totalAll))
+        booksBar:SetValue(doneAll)
+        if doneAll >= totalAll and totalAll > 0 then
+            booksBar:SetStatusBarColor(0.18, 0.78, 0.30)
+        elseif isHorde then
+            booksBar:SetStatusBarColor(0.85, 0.22, 0.20)
+        else
+            booksBar:SetStatusBarColor(0.20, 0.52, 0.92)
+        end
+    end
+    if booksBarText then
+        booksBarText:SetText(string.format("%d / %d Bücher erledigt (%s)",
+            doneAll, totalAll, ns.FormatPercent(doneAll, totalAll)))
+    end
+    if booksCountText then
+        booksCountText:SetText(string.format(
+            "%s: |cffffffff%d|r angezeigt (Offen: |cffffaa44%d|r) · Linksklick: Fundort auf Karte · Rechtsklick: Abhaken · Strg+Klick: Wowhead",
+            ns.GetFactionLabel(vf), #booksRowsData, math.max(0, totalAll - doneAll)
+        ))
+    end
+    updateBooksRows()
+end
+
+local function buildBooksWindow()
+    if booksFrame then return end
+
+    booksFrame = CreateFrame("Frame", "DinoQuestfortschrittBooksFrame", UIParent, BACKDROP)
+    booksFrame:SetSize(BOOKS_W, BOOKS_H)
+    booksFrame:SetPoint("CENTER", 20, -10)
+    booksFrame:SetFrameStrata("FULLSCREEN_DIALOG")
+    booksFrame:EnableMouse(true)
+    booksFrame:SetMovable(true)
+    booksFrame:SetClampedToScreen(true)
+    booksFrame:RegisterForDrag("LeftButton")
+    booksFrame:SetScript("OnDragStart", booksFrame.StartMoving)
+    booksFrame:SetScript("OnDragStop", booksFrame.StopMovingOrSizing)
+    booksFrame:SetScript("OnShow", refreshBooksWindow)
+    setDialogBackdrop(booksFrame)
+    tinsert(UISpecialFrames, "DinoQuestfortschrittBooksFrame")
+
+    local closeBtn = CreateFrame("Button", nil, booksFrame, "UIPanelCloseButton")
+    closeBtn:SetPoint("TOPRIGHT", -5, -5)
+
+    local hdr = booksFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    hdr:SetPoint("TOPLEFT", 18, -14)
+    hdr:SetText(ns.ICON_BOOK .. " Bücherei-Quests (WoW Forever)")
+
+    local sub = booksFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    sub:SetPoint("TOPLEFT", 18, -33)
+    sub:SetText("Büchersammlung der Bibliothek (Unterstadt / Sturmwind) · Zählen nicht für 100%-Gebiete")
+
+    local barBg = CreateFrame("Frame", nil, booksFrame, BACKDROP)
+    barBg:SetPoint("TOPLEFT", 16, -49)
+    barBg:SetPoint("TOPRIGHT", -16, -49)
+    barBg:SetHeight(20)
+    setBoxBackdrop(barBg, 0.04, 0.04, 0.06, 0.90, 0.45, 0.45, 0.45)
+
+    booksBar = CreateFrame("StatusBar", nil, barBg)
+    booksBar:SetPoint("TOPLEFT", 3, -3)
+    booksBar:SetPoint("BOTTOMRIGHT", -3, 3)
+    booksBar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+    booksBar:SetMinMaxValues(0, 1)
+    booksBar:SetValue(0)
+    addBarSheen(booksBar)
+
+    booksBarText = booksBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    booksBarText:SetPoint("CENTER")
+
+    local function setBF(f)
+        DinoQuestfortschrittDB.ui.booksFilter = f
+        resetScroll(booksScroll)
+        refreshBooksWindow()
+    end
+
+    local bMiss = makeBtn(booksFrame, "Fehlt", 72, 20)
+    bMiss:SetPoint("TOPLEFT", 18, -75)
+    bMiss:SetScript("OnClick", function() setBF("missing") end)
+
+    local bAll = makeBtn(booksFrame, "Alle", 64, 20)
+    bAll:SetPoint("LEFT", bMiss, "RIGHT", 4, 0)
+    bAll:SetScript("OnClick", function() setBF("all") end)
+
+    local bDone = makeBtn(booksFrame, "Erledigt", 82, 20)
+    bDone:SetPoint("LEFT", bAll, "RIGHT", 4, 0)
+    bDone:SetScript("OnClick", function() setBF("completed") end)
+
+    booksFilterBtns = { missing = bMiss, all = bAll, completed = bDone }
+
+    local sb = makeSearchBox(booksFrame, "DinoQFBooksSearch", 220, "Buch, Gebiet, #ID...", function(txt)
+        booksSearchTxt = txt
+        resetScroll(booksScroll)
+        refreshBooksWindow()
+    end)
+    sb:SetPoint("TOPRIGHT", -18, -75)
+
+    local colL = booksFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    colL:SetPoint("TOPLEFT", 24, -101)
+    colL:SetText("Buch / Quest")
+
+    local colR = booksFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    colR:SetPoint("TOPRIGHT", -38, -101)
+    colR:SetText("Fundort (Buch-Objekt / Bücherei)")
+
+    local box = CreateFrame("Frame", nil, booksFrame, BACKDROP)
+    box:SetPoint("TOPLEFT", 16, -115)
+    box:SetPoint("BOTTOMRIGHT", -16, 34)
+    setBoxBackdrop(box, 0.04, 0.04, 0.06, 0.88, 0.42, 0.42, 0.42)
+
+    booksScroll = CreateFrame("ScrollFrame", "DinoQFBooksScroll", box, "FauxScrollFrameTemplate")
+    booksScroll:SetPoint("TOPLEFT", 4, -4)
+    booksScroll:SetPoint("BOTTOMRIGHT", -24, 4)
+    booksScroll:SetScript("OnVerticalScroll", function(self, offset)
+        FauxScrollFrame_OnVerticalScroll(self, offset, BOOKS_ROW_H, updateBooksRows)
+    end)
+
+    for i = 1, BOOKS_NUM_ROWS do
+        local r = CreateFrame("Button", nil, box)
+        r:SetHeight(BOOKS_ROW_H)
+        r:SetPoint("TOPLEFT", 6, -4 - (i - 1) * BOOKS_ROW_H)
+        r:SetPoint("TOPRIGHT", -26, -4 - (i - 1) * BOOKS_ROW_H)
+        r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+
+        local hl = r:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints()
+        hl:SetColorTexture(1, 0.85, 0.3, 0.14)
+
+        if i % 2 == 0 then
+            local alt = r:CreateTexture(nil, "BACKGROUND")
+            alt:SetAllPoints()
+            alt:SetColorTexture(1, 1, 1, 0.025)
+        end
+
+        r.right = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        r.right:SetPoint("RIGHT", -4, 0)
+        r.right:SetWidth(215)
+        r.right:SetJustifyH("RIGHT")
+        if r.right.SetWordWrap then r.right:SetWordWrap(false) end
+
+        r.left = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        r.left:SetPoint("LEFT", 4, 0)
+        r.left:SetPoint("RIGHT", r.right, "LEFT", -8, 0)
+        r.left:SetJustifyH("LEFT")
+        if r.left.SetWordWrap then r.left:SetWordWrap(false) end
+
+        r:SetScript("OnClick", function(self, btn)
+            if not self.data or not self.data.quest then return end
+            local q = self.data.quest
+            local vf = ns.GetViewFaction()
+            if IsModifiedClick("CHATLINK") then
+                ns.TryInsertQuestLink(q.id, q.name, q.level)
+            elseif IsControlKeyDown() then
+                showWowheadCopyPopup(q)
+            elseif btn == "RightButton" then
+                ns.ToggleManualQuestDone(q.id, vf, q.name)
+            else
+                ns.ShowQuestStartOnMap(q, vf, false)
+            end
+        end)
+        r:SetScript("OnEnter", function(self)
+            if self.data and self.data.quest then
+                showBookTooltip(self, self.data.quest, ns.GetViewFaction())
+            end
+        end)
+        r:SetScript("OnLeave", GameTooltip_Hide)
+
+        booksRowsUI[i] = r
+    end
+
+    booksCountText = booksFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    booksCountText:SetPoint("BOTTOMLEFT", 18, 12)
+    booksCountText:SetPoint("RIGHT", -18, 0)
+    booksCountText:SetJustifyH("LEFT")
+
+    applyFontSize()
+    booksFrame:Hide()
 end
 
 local function buildDropsWindow()
@@ -3082,11 +3433,6 @@ local function buildSettingsWindow()
             desc  = "Blendet alle Schlachtzug-Instanzen (MC, BWL, ZG, AQ, Naxxramas, Onyxia) sowie 10er/20er/40er Raid-Quests aus.",
         },
         {
-            key   = "hideCraftingWrits",
-            label = "Handwerksverfügungen ausblenden",
-            desc  = "Schaltet alle Handwerksverfügungen (Craftsman's Writs in WoW Forever & Östliche Pestländer) ein oder aus.",
-        },
-        {
             key   = "hidePvP",
             label = "PvP- & Schlachtfeld-Quests ausblenden",
             desc  = "Blendet alle PvP-markierten Quests sowie Schlachtfelder aus.",
@@ -3251,6 +3597,7 @@ function ns.RefreshUI()
     end
 
     refreshRepeatWindow()
+    refreshBooksWindow()
     refreshDungeonsWindow()
     refreshCheckWindow()
     refreshDropsWindow()
@@ -3814,12 +4161,12 @@ local function buildMainWindow()
     rightPanels.summary = buildSummaryPanel(rightHost)
     rightPanels.zone    = buildZonePanel(rightHost)
 
-    -- Fußleiste unten mit 5 Extra-Fenster-Buttons (Koordinaten, Wiederholbare, Dungeon-Quests, Quest prüfen & Einstellungen)
-    openSettingsBtn = makeBtn(frame, ns.ICON_GEAR .. " Einstellungen", 124, 22)
+    -- Fußleiste unten mit 6 Extra-Fenster-Buttons (Koordinaten, Bücher, Wiederholbare, Dungeon-Quests, Quest prüfen & Einstellungen)
+    openSettingsBtn = makeBtn(frame, ns.ICON_GEAR .. " Einstellungen", 122, 22)
     openSettingsBtn:SetPoint("BOTTOMRIGHT", -16, 14)
     openSettingsBtn:SetScript("OnClick", function() ns.ToggleSettingsWindow() end)
 
-    openCheckBtn = makeBtn(frame, ns.CHECK_SMALL .. " Quest prüfen", 114, 22)
+    openCheckBtn = makeBtn(frame, ns.CHECK_SMALL .. " Quest prüfen", 110, 22)
     openCheckBtn:SetPoint("RIGHT", openSettingsBtn, "LEFT", -6, 0)
     openCheckBtn:SetScript("OnClick", function() ns.ToggleCheckWindow() end)
     openCheckBtn:SetScript("OnEnter", function(self)
@@ -3830,7 +4177,7 @@ local function buildMainWindow()
     end)
     openCheckBtn:SetScript("OnLeave", GameTooltip_Hide)
 
-    openDungeonsBtn = makeBtn(frame, ns.ICON_DUNGEON .. " Dungeon-Quests", 134, 22)
+    openDungeonsBtn = makeBtn(frame, ns.ICON_DUNGEON .. " Dungeon-Quests", 132, 22)
     openDungeonsBtn:SetPoint("RIGHT", openCheckBtn, "LEFT", -6, 0)
     openDungeonsBtn:SetScript("OnClick", function() ns.ToggleDungeonsWindow() end)
     openDungeonsBtn:SetScript("OnEnter", function(self)
@@ -3841,19 +4188,30 @@ local function buildMainWindow()
     end)
     openDungeonsBtn:SetScript("OnLeave", GameTooltip_Hide)
 
-    openRepeatBtn = makeBtn(frame, ns.ICON_REPEAT .. " Wiederholbare", 132, 22)
+    openRepeatBtn = makeBtn(frame, ns.ICON_REPEAT .. " Wiederholbare", 128, 22)
     openRepeatBtn:SetPoint("RIGHT", openDungeonsBtn, "LEFT", -6, 0)
     openRepeatBtn:SetScript("OnClick", function() ns.ToggleRepeatWindow() end)
     openRepeatBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine("Wiederholbare Quests (Ruf & Gold)", 1, 0.82, 0)
-        GameTooltip:AddLine("Zeigt alle wiederholbaren Quests & Ruf-Abgaben in WoW Forever mit Gebiet, Questgeber, Ruf-Belohnung und Gold-Infos. Per Klick siehst du den Startpunkt auf der Karte.", 1, 1, 1, true)
+        GameTooltip:AddLine("Wiederholbare Quests & Verfügungen", 1, 0.82, 0)
+        GameTooltip:AddLine("Zeigt alle wiederholbaren Quests, Handwerksverfügungen & Ruf-Abgaben in WoW Forever mit Gebiet, Questgeber, Ruf-Belohnung und Gold-Infos.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     openRepeatBtn:SetScript("OnLeave", GameTooltip_Hide)
 
-    openCoordsBtn = makeBtn(frame, ns.ICON_MAP .. " Koordinaten", 114, 22)
-    openCoordsBtn:SetPoint("RIGHT", openRepeatBtn, "LEFT", -6, 0)
+    openBooksBtn = makeBtn(frame, ns.ICON_BOOK .. " Bücher", 88, 22)
+    openBooksBtn:SetPoint("RIGHT", openRepeatBtn, "LEFT", -6, 0)
+    openBooksBtn:SetScript("OnClick", function() ns.ToggleBooksWindow() end)
+    openBooksBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Bücherei-Quests (WoW Forever)", 1, 0.82, 0)
+        GameTooltip:AddLine("Öffnet die Büchersammlung der Bibliothek (Unterstadt / Sturmwind) mit genauen Buch-Fundorten und Kartenpins.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    openBooksBtn:SetScript("OnLeave", GameTooltip_Hide)
+
+    openCoordsBtn = makeBtn(frame, ns.ICON_MAP .. " Koordinaten", 110, 22)
+    openCoordsBtn:SetPoint("RIGHT", openBooksBtn, "LEFT", -6, 0)
     openCoordsBtn:SetScript("OnClick", function() ns.ToggleCoordsWindow() end)
     openCoordsBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -3871,6 +4229,7 @@ end
 function ns.IsUIShown()
     return (frame and frame:IsShown())
         or (repeatFrame and repeatFrame:IsShown())
+        or (booksFrame and booksFrame:IsShown())
         or (dungeonsFrame and dungeonsFrame:IsShown())
         or (checkFrame and checkFrame:IsShown())
         or (coordsFrame and coordsFrame:IsShown())
@@ -3931,6 +4290,24 @@ function ns.OpenCurrentZone()
         frame:Show()
         ns.RefreshUI()
     end
+end
+
+function ns.ToggleBooksWindow()
+    if not DinoQuestfortschrittDB then return end
+    if not booksFrame then buildBooksWindow() end
+    if booksFrame:IsShown() then
+        booksFrame:Hide()
+    else
+        booksFrame:Show()
+        refreshBooksWindow()
+    end
+end
+
+function ns.ShowBooksWindow()
+    if not DinoQuestfortschrittDB then return end
+    if not booksFrame then buildBooksWindow() end
+    booksFrame:Show()
+    refreshBooksWindow()
 end
 
 function ns.ToggleRepeatWindow()
@@ -4043,6 +4420,9 @@ function ns.ToggleUI(target)
     if target == "repeat" then
         ns.ShowRepeatWindow()
         return
+    elseif target == "books" then
+        ns.ShowBooksWindow()
+        return
     elseif target == "dungeons" then
         ns.ShowDungeonsWindow()
         return
@@ -4075,6 +4455,9 @@ function ns.ShowUI(target)
     if not DinoQuestfortschrittDB then return end
     if target == "repeat" then
         ns.ShowRepeatWindow()
+        return
+    elseif target == "books" then
+        ns.ShowBooksWindow()
         return
     elseif target == "dungeons" then
         ns.ShowDungeonsWindow()

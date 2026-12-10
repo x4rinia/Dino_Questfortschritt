@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.14.0"
+ns.VERSION = "1.15.0"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 
@@ -20,6 +20,7 @@ ns.ICON_DROPS    = "|TInterface\\GossipFrame\\AvailableQuestIcon:13:13:0:0|t"
 ns.ICON_DUNGEON  = "|TInterface\\Icons\\INV_Misc_Key_03:13:13:0:0:64:64:5:59:5:59|t"
 ns.ICON_MAP      = "|TInterface\\Icons\\INV_Misc_Map_01:13:13:0:0:64:64:5:59:5:59|t"
 ns.ICON_REPEAT   = "|TInterface\\GossipFrame\\DailyQuestIcon:13:13:0:0|t"
+ns.ICON_BOOK     = "|TInterface\\Icons\\INV_Misc_Book_09:13:13:0:0:64:64:5:59:5:59|t"
 ns.ICON_GEAR     = "|TInterface\\Buttons\\UI-OptionsButton:14:14:0:0|t"
 ns.ICON_DOT      = "|TInterface\\Common\\Indicator-Gray:10:10:0:0|t"
 
@@ -194,7 +195,6 @@ local DEFAULTS = {
     settings = {
         hidePvP              = false, -- PvP- & Schlachtfeld-Quests ausblenden
         hideRaids            = true,  -- Raid- / Schlachtzug-Quests standardmäßig ausblenden
-        hideCraftingWrits    = false, -- Handwerksverfügungen (Craftsman's Writs) ausblenden
         hideBloodsail        = false, -- Blutsegelbukaniere-Quests ausblenden
         bothCentaurClans     = false, -- Gelkis & Magram beide zählen (statt automatischer Ruf-Erkennung)
         showQuestDrops       = false, -- Quest-Drops-Button standardmäßig deaktiviert
@@ -220,7 +220,8 @@ local DEFAULTS = {
         dropMode           = "starter", -- "starter" | "objective" | "all"
         dropFilter         = "missing", -- "all" | "missing" | "completed"
         dungeonFilter      = "missing", -- "missing" | "active" | "all" | "completed"
-        repeatFilter       = "all",     -- "all" | "rep" | "daily" | "gold"
+        repeatFilter       = "all",     -- "all" | "rep" | "daily" | "writ" | "gold"
+        booksFilter        = "missing", -- "missing" | "all" | "completed"
     },
 }
 

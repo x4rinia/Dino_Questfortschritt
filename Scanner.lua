@@ -12,8 +12,10 @@ ns.zones      = {} -- [zoneId] = { id, name, normName, catId, catName, quests = 
 ns.categories = {} -- sortierte Liste { id, name, zones = { zRec, ... } }
 ns.drops        = {} -- Liste aller Quest-Drops (Starter-Drops & Ziel-Drops)
 ns.dungeons        = {} -- nach Stufe geordnete Liste aller Dungeons { id, name, minLevel, maxLevel, quests = { qRec, ... } }
-ns.repeatables     = {} -- Liste aller wiederholbaren Quests (Dailies, Ruf-Abgaben, Stoffspenden etc.)
+ns.repeatables     = {} -- Liste aller wiederholbaren Quests (Dailies, Ruf-Abgaben, Stoffspenden, Verfügungen etc.)
 ns.repeatablesById = {} -- [questId] = RepeatableRecord
+ns.books           = {} -- Liste aller Bücherei-Quests (Unterstadt / Sturmwind Bibliothek)
+ns.booksById       = {} -- [questId] = BookRecord
 ns.itemToQuests    = {} -- [itemId] = { qid1, qid2, ... } (für Taschen-Quest-Item-Prüfung)
 
 local QuestieDB, ZoneDB, DropDB, QuestieCorrections, QuestieQuestBlacklist, QuestieEvent, QuestiePlayer, l10n
@@ -217,6 +219,39 @@ local function isCraftingWritQuest(qid, zoneOrSort, name)
             return true
         end
     end
+    return false
+end
+
+-- WoW Forever Bücherei-Quests (Unterstadt / Sturmwind Bibliothek)
+local LIBRARY_BOOK_QUEST_IDS = {
+    [78124] = true, [78127] = true, [78142] = true, [78143] = true, [78145] = true,
+    [78146] = true, [78147] = true, [78148] = true, [78149] = true, [78150] = true,
+    [79091] = true, [79092] = true, [79093] = true, [79094] = true, [79095] = true,
+    [79096] = true, [79097] = true, [79535] = true, [79536] = true, [79947] = true,
+    [79948] = true, [79949] = true, [79950] = true, [79951] = true, [79952] = true,
+    [79953] = true, [81947] = true, [81949] = true, [81951] = true, [81952] = true,
+    [81953] = true, [81954] = true, [81955] = true, [81956] = true, [82084] = true,
+    [82208] = true, [84394] = true, [84395] = true, [84396] = true, [84397] = true,
+    [84398] = true, [84399] = true, [84400] = true, [84401] = true, [84402] = true,
+    [97286] = true,
+}
+local LIBRARY_NPC_IDS = {
+    [211022] = true, -- Owen Thadd (Unterstadt)
+    [211033] = true, -- Garion Wendell (Sturmwind)
+}
+
+local function hasAnyLibraryNpc(npcList)
+    if type(npcList) ~= "table" then return false end
+    for i = 1, #npcList do
+        if LIBRARY_NPC_IDS[npcList[i]] then return true end
+    end
+    return false
+end
+
+local function isLibraryBookQuest(qid, startedBy, finishedBy)
+    if LIBRARY_BOOK_QUEST_IDS[qid] then return true end
+    if type(startedBy) == "table" and hasAnyLibraryNpc(startedBy[1]) then return true end
+    if type(finishedBy) == "table" and hasAnyLibraryNpc(finishedBy[1]) then return true end
     return false
 end
 
@@ -929,6 +964,8 @@ function ns.StartScanner()
     wipe(ns.dungeons)
     wipe(ns.repeatables)
     wipe(ns.repeatablesById)
+    wipe(ns.books)
+    wipe(ns.booksById)
     wipe(ns.itemToQuests)
 
     ns.scanTotal    = #idList
@@ -965,17 +1002,59 @@ function ns.StartScanner()
                     local isRepeat  = (QuestieDB.IsRepeatable and QuestieDB.IsRepeatable(qid)) or isDaily or isWeekly or isMonthly or false
                     local isDonName = isDonationOrRepeatableName(name)
                     local isBlTurn  = REPEATABLE_TURNIN_BLACKLIST[qid] and true or false
-                    local zoneOrSort = QueryQuest(qid, "zoneOrSort") or 0
-                    local isWrit     = isCraftingWritQuest(qid, zoneOrSort, name)
+                    local zoneOrSort    = QueryQuest(qid, "zoneOrSort") or 0
+                    local isWrit        = isCraftingWritQuest(qid, zoneOrSort, name)
+                    local startedBy     = QueryQuest(qid, "startedBy")
+                    local finishedBy    = QueryQuest(qid, "finishedBy")
+                    local isLibraryBook = isLibraryBookQuest(qid, startedBy, finishedBy)
 
-                    -- Wiederholbare Quests separat für das eigene "Wiederholbare Quests"-Fenster sammeln (zählen NICHT für 100%!)
-                    if ((isRepeat and not ONE_TIME_REPEATABLE_WHITELIST[qid]) or isDonName or isBlTurn)
+                    -- 1. Bücherei-Quests (Unterstadt / Sturmwind Bibliothek) separat für das eigene "Bücher"-Fenster sammeln (NICHT in 100% / NICHT in Wiederholbare)
+                    if isLibraryBook and not CLASS_SORT_IDS[zoneOrSort] and reqClasses == 0 then
+                        local zoneId     = resolveQuestZoneId(qid, zoneOrSort, startedBy, finishedBy)
+                        local reqLevel   = QueryQuest(qid, "requiredLevel") or 0
+                        local qLevel     = QueryQuest(qid, "questLevel") or reqLevel or 0
+                        local reqRaces   = QueryQuest(qid, "requiredRaces") or 0
+                        local repReward  = QueryQuest(qid, "reputationReward")
+                        local objText    = QueryQuest(qid, "objectivesText")
+                        local faction    = LIBRARY_BOOK_QUEST_IDS[qid] and "Both" or classifyQuestFaction(reqRaces, startedBy, finishedBy, zoneId)
+                        local zMeta      = resolveZoneMeta(zoneId)
+                        local starterNpcId   = (type(startedBy) == "table" and type(startedBy[1]) == "table" and startedBy[1][1]) or nil
+                        local starterObjId   = (type(startedBy) == "table" and type(startedBy[2]) == "table" and startedBy[2][1]) or nil
+                        local starterItemIds = (type(startedBy) == "table" and type(startedBy[3]) == "table" and #startedBy[3] > 0) and startedBy[3] or nil
+
+                        local bRec = {
+                            id             = qid,
+                            name           = name,
+                            normName       = ns.norm(name),
+                            level          = qLevel > 0 and qLevel or reqLevel,
+                            reqLevel       = reqLevel,
+                            reqRaces       = reqRaces,
+                            reqClasses     = 0,
+                            faction        = faction,
+                            zoneId         = zoneId,
+                            zoneName       = zMeta.name,
+                            normZone       = ns.norm(zMeta.name),
+                            catId          = zMeta.catId,
+                            catName        = zMeta.catName,
+                            isLibraryBook  = true,
+                            repReward      = (type(repReward) == "table" and #repReward > 0) and repReward or nil,
+                            objectivesText = (type(objText) == "table" and objText[1]) or nil,
+                            startedBy      = startedBy,
+                            finishedBy     = finishedBy,
+                            starterNpcId   = starterNpcId,
+                            starterObjId   = starterObjId,
+                            starterItemId  = starterItemIds and starterItemIds[1] or nil,
+                        }
+                        ns.books[#ns.books + 1] = bRec
+                        ns.booksById[qid] = bRec
+                    end
+
+                    -- 2. Wiederholbare Quests & Handwerksverfügungen separat für das "Wiederholbare Quests"-Fenster sammeln (zählen NICHT für 100%!)
+                    if (not isLibraryBook) and ((isRepeat and not ONE_TIME_REPEATABLE_WHITELIST[qid]) or isDonName or isBlTurn or isWrit)
                         and not CLASS_SORT_IDS[zoneOrSort]
                         and (reqClasses == 0)
                         and zoneOrSort ~= -641 and zoneOrSort ~= -644 and zoneOrSort ~= -662 and zoneOrSort ~= -365
                     then
-                        local startedBy  = QueryQuest(qid, "startedBy")
-                        local finishedBy = QueryQuest(qid, "finishedBy")
                         local zoneId     = resolveQuestZoneId(qid, zoneOrSort, startedBy, finishedBy)
                         if zoneId ~= -641 and zoneId ~= -644 and zoneId ~= -662 and zoneId ~= -365 then
                             local reqLevel   = QueryQuest(qid, "requiredLevel") or 0
@@ -1024,23 +1103,21 @@ function ns.StartScanner()
                         end
                     end
 
-                    -- Wiederholbare Quests komplett aus dem 100%-Fortschritt ausklammern (Ausnahme: einmalige Spezial-Quests & umschaltbare Handwerksverfügungen)
-                    if (not isBlTurn) and (not isDonName) and ((not isRepeat) or ONE_TIME_REPEATABLE_WHITELIST[qid] or isWrit) then
-                        if not NON_FOREVER_SORT_IDS[zoneOrSort] and not CLASS_SORT_IDS[zoneOrSort] and (isWrit or not PROFESSION_SORT_IDS[zoneOrSort]) then
+                    -- 3. Normale Quests für den 100%-Questfortschritt (ohne Wiederholbare, Handwerksverfügungen & Bücherei-Quests)
+                    if (not isLibraryBook) and (not isWrit) and (not isBlTurn) and (not isDonName) and ((not isRepeat) or ONE_TIME_REPEATABLE_WHITELIST[qid]) then
+                        if not NON_FOREVER_SORT_IDS[zoneOrSort] and not CLASS_SORT_IDS[zoneOrSort] and not PROFESSION_SORT_IDS[zoneOrSort] then
                             local tagId, tagName
                             if QuestieDB.GetQuestTagInfo then
                                 local ok, tid, tname = pcall(QuestieDB.GetQuestTagInfo, qid)
                                 if ok then tagId, tagName = tid, tname end
                             end
 
-                            local startedBy  = QueryQuest(qid, "startedBy")
-                            local finishedBy = QueryQuest(qid, "finishedBy")
-                            local zoneId     = resolveQuestZoneId(qid, zoneOrSort, startedBy, finishedBy)
+                            local zoneId = resolveQuestZoneId(qid, zoneOrSort, startedBy, finishedBy)
                             if qid == 3861 and zoneId < 0 then zoneId = 40 end  -- CLUCK! -> Westfall
                             if qid == 97583 and zoneId < 0 then zoneId = 85 end -- WRIGGLE. -> Tirisfal
 
-                            -- Klassenquests & Handwerks-/Berufsquests (auch im Startgebiet!) vollständig ausklammern (außer umschaltbare Handwerksverfügungen)
-                            if (isWrit or not isExcludedClassOrProfessionQuest(qid, reqClasses, zoneOrSort, zoneId, tagId, QueryQuest)) and not NON_FOREVER_SORT_IDS[zoneId] then
+                            -- Klassenquests & Handwerks-/Berufsquests (auch im Startgebiet!) vollständig ausklammern
+                            if (not isExcludedClassOrProfessionQuest(qid, reqClasses, zoneOrSort, zoneId, tagId, QueryQuest)) and not NON_FOREVER_SORT_IDS[zoneId] then
                                 local reqLevel    = QueryQuest(qid, "requiredLevel") or 0
                                 local qLevel      = QueryQuest(qid, "questLevel") or reqLevel or 0
                                 local reqRaces    = QueryQuest(qid, "requiredRaces") or 0
@@ -1391,6 +1468,14 @@ function ns.FinalizeScan()
 
     table.sort(ns.repeatables, function(a, b)
         if a.zoneName ~= b.zoneName then return a.zoneName < b.zoneName end
+        if (a.level or 0) ~= (b.level or 0) then return (a.level or 0) < (b.level or 0) end
+        return a.name < b.name
+    end)
+
+    table.sort(ns.books, function(a, b)
+        local am = a.starterObjId and 1 or 0
+        local bm = b.starterObjId and 1 or 0
+        if am ~= bm then return am < bm end
         if (a.level or 0) ~= (b.level or 0) then return (a.level or 0) < (b.level or 0) end
         return a.name < b.name
     end)
@@ -1803,6 +1888,20 @@ local function resolveOutdoorCoords(areaId, x, y, fallbackDungeonId)
     return nil
 end
 
+function ns.GetBookLocationText(q)
+    if not q then return "" end
+    if q.starterObjId then
+        local zId, x, y = ns.GetObjectPrimarySpawn(q.starterObjId)
+        local zName = (zId and zId > 0) and resolveZoneMeta(zId).name or (q.zoneName or "")
+        if x and y and x >= 0 and y >= 0 then
+            return string.format("%s (%.1f, %.1f)", zName ~= "" and zName or "Welt", x, y)
+        end
+        local oName = ns.GetObjectName(q.starterObjId)
+        return oName or (zName ~= "" and zName or "Welt")
+    end
+    return "Bücherei (" .. (q.zoneName or "Hauptstadt") .. ")"
+end
+
 -- Liefert { uiMapId, areaId, zoneName, x, y, inDungeon, giverName, kind, summaryText } für den Queststart
 function ns.GetQuestStartMapInfo(q, faction)
     if not q then return nil end
@@ -1816,8 +1915,22 @@ function ns.GetQuestStartMapInfo(q, faction)
     local fallbackDung = (q.catId == 9) and q.zoneId or nil
     local best = nil
 
+    -- Bei Bücherei-Quests zuerst direkt das Buch-Objekt in der Welt markieren!
+    if q.isLibraryBook and type(sb) == "table" and type(sb[2]) == "table" and #sb[2] > 0 then
+        for i = 1, #sb[2] do
+            local oid = sb[2][i]
+            local oName = ns.GetObjectName(oid) or ("Buch #" .. oid)
+            local oz, ox, oy = ns.GetObjectPrimarySpawn(oid)
+            local uiMapId, areaId, zName, x, y, inDung = resolveOutdoorCoords(oz, ox, oy, fallbackDung)
+            if uiMapId then
+                best = { uiMapId = uiMapId, areaId = areaId, zoneName = zName, x = x, y = y, inDungeon = inDung, giverName = "Buch: " .. oName, kind = "object" }
+                if not inDung then break end
+            end
+        end
+    end
+
     -- 1. NPC-Questgeber (bevorzugt passend zur Fraktion & in der offenen Welt)
-    if type(sb) == "table" and type(sb[1]) == "table" then
+    if not best and type(sb) == "table" and type(sb[1]) == "table" then
         for pass = 1, 2 do
             for i = 1, #sb[1] do
                 local nid = sb[1][i]
