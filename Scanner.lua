@@ -239,14 +239,25 @@ local LIBRARY_NPC_IDS = {
     [211022] = true, -- Owen Thadd (Unterstadt)
     [211033] = true, -- Garion Wendell (Sturmwind)
 }
--- Strikt fraktionsgebundene Bücherei-Quests (alle übrigen Bücherei-Quests sind für beide Fraktionen verfügbar)
+-- Strikt fraktionsgebundene Bücherei-Quests (Bücher im reinen Allianz- bzw. Horde-Gebiet sind nur für die jeweilige Fraktion verfügbar)
 local LIBRARY_BOOK_FACTION = {
+    -- Allianz-Bücher
+    [78124] = "Alliance", -- Nar'thalas Almanac (Dunkelküste)
+    [78142] = "Alliance", -- Bewitchments and Glamours (Westfall)
+    [78146] = "Alliance", -- Goaz Scrolls (Sumpfland)
+    [78147] = "Alliance", -- Crimes Against Anatomy (Dämmerwald)
+    [78148] = "Alliance", -- Runes of the Sorcerer-Kings (Loch Modan)
     [79091] = "Alliance", -- Archmage Antonidas: The Unabridged Autobiography (Eisenschmiede)
     [79092] = "Alliance", -- Archmage Theocritus' Research Journal (Wald von Elwynn)
     [79093] = "Alliance", -- Rumi of Gnomeregan: The Collected Works (Loch Modan / Westfall)
+    -- Horde-Bücher
+    [78127] = "Horde",    -- The Dalaran Digest (Silberwald)
+    [78143] = "Horde",    -- Secrets of the Dreamers (Brachland)
+    [78145] = "Horde",    -- Arcanic Systems Manual (Brachland)
     [79094] = "Horde",    -- The Lessons of Ta'zo (Orgrimmar)
     [79095] = "Horde",    -- The Apothecary's Metaphysical Primer (Tirisfal)
     [79096] = "Horde",    -- Ataeric: On Arcane Curiosities (Silberwald)
+    [79097] = "Horde",    -- Baxtan: On Destructive Magics (Brachland)
 }
 
 local function hasAnyLibraryNpc(npcList)
@@ -1025,9 +1036,18 @@ function ns.StartScanner()
                         local reqRaces   = QueryQuest(qid, "requiredRaces") or 0
                         local repReward  = QueryQuest(qid, "reputationReward")
                         local objText    = QueryQuest(qid, "objectivesText")
-                        local faction    = LIBRARY_BOOK_FACTION[qid]
+                        local zMeta      = resolveZoneMeta(zoneId)
+                        local starterNpcId      = (type(startedBy) == "table" and type(startedBy[1]) == "table" and startedBy[1][1]) or nil
+                        local starterObjId      = (type(startedBy) == "table" and type(startedBy[2]) == "table" and startedBy[2][1]) or nil
+                        local starterItemIds    = (type(startedBy) == "table" and type(startedBy[3]) == "table" and #startedBy[3] > 0) and startedBy[3] or nil
+                        local objZone           = starterObjId and ns.GetObjectPrimarySpawn(starterObjId) or nil
+                        local bookZoneTerritory = objZone and ZONE_TERRITORY[objZone] or nil
+
+                        local faction = LIBRARY_BOOK_FACTION[qid]
                         if not faction then
-                            if LIBRARY_BOOK_QUEST_IDS[qid] then
+                            if bookZoneTerritory == "Alliance" or bookZoneTerritory == "Horde" then
+                                faction = bookZoneTerritory
+                            elseif LIBRARY_BOOK_QUEST_IDS[qid] then
                                 if qid ~= 84394 and reqRaces and reqRaces > 0 then
                                     faction = classifyQuestFaction(reqRaces, nil, nil, 0)
                                 else
@@ -1037,12 +1057,6 @@ function ns.StartScanner()
                                 faction = classifyQuestFaction(reqRaces, startedBy, finishedBy, zoneId)
                             end
                         end
-                        local zMeta      = resolveZoneMeta(zoneId)
-                        local starterNpcId   = (type(startedBy) == "table" and type(startedBy[1]) == "table" and startedBy[1][1]) or nil
-                        local starterObjId   = (type(startedBy) == "table" and type(startedBy[2]) == "table" and startedBy[2][1]) or nil
-                        local starterItemIds = (type(startedBy) == "table" and type(startedBy[3]) == "table" and #startedBy[3] > 0) and startedBy[3] or nil
-                        local objZone        = starterObjId and ns.GetObjectPrimarySpawn(starterObjId) or nil
-                        local bookZoneTerritory = objZone and ZONE_TERRITORY[objZone] or nil
 
                         local bRec = {
                             id             = qid,
