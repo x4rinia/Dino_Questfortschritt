@@ -2266,6 +2266,7 @@ local KEEP_FOREVER_ITEMS = {
     [5396]  = true, -- Schlüssel zur Kammer (Searing Gorge)
     [6893]  = true, -- Werkstattschlüssel (Gnomeregan)
     [7146]  = true, -- Der Scharlachrote Schlüssel
+    [9173]  = "Teleporter Beutebucht -> Gnomeregan", -- Goblin-Transponder
     [9240]  = true, -- Schlaghammer von Zul'Farrak
     [10699] = true, -- Yeh'kinyas Dornenzweig
     [11000] = true, -- Schattenfelsschlüssel (BRD)
@@ -2471,6 +2472,9 @@ function ns.ScanBagQuestItems()
         local status, priority
         if KEEP_FOREVER_ITEMS[rec.itemId] then
             status, priority = "keep", 4
+            if type(KEEP_FOREVER_ITEMS[rec.itemId]) == "string" then
+                rec.keepNote = KEEP_FOREVER_ITEMS[rec.itemId]
+            end
         elseif activeCount > 0 then
             status, priority = "active", 3
         elseif relevantTotal > 0 and openCount == 0 and doneCount == relevantTotal then

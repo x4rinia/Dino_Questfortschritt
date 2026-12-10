@@ -2645,7 +2645,11 @@ local function showBagItemTooltip(owner, rec)
     elseif rec.status == "needed" then
         GameTooltip:AddLine("|cff33ff66Wird noch gebraucht: Mindestens eine zugehörige Quest ist noch offen.|r", 0.4, 1, 0.5, true)
     elseif rec.status == "keep" then
-        GameTooltip:AddLine("|cff66ccffBehalten: Wichtiger Schlüssel / wiederverwendbarer Zugangsgegenstand.|r", 0.5, 0.85, 1, true)
+        if rec.keepNote then
+            GameTooltip:AddLine("|cff66ccffBehalten:|r " .. rec.keepNote, 0.5, 0.85, 1, true)
+        else
+            GameTooltip:AddLine("|cff66ccffBehalten: Wichtiger Schlüssel / wiederverwendbarer Zugangsgegenstand.|r", 0.5, 0.85, 1, true)
+        end
     else
         GameTooltip:AddLine("|cff9d9d9dKeine Quest-Zuordnung in QuestieDB (Sonder-Item / Schlüssel - im Zweifel behalten).|r", 0.75, 0.75, 0.75, true)
     end
@@ -2711,7 +2715,13 @@ local function updateBagRows()
             elseif rec.status == "active" then
                 badge = "|cffffe066Im Questlog|r"
             elseif rec.status == "keep" then
-                badge = "|cff66ccffBehalten (Schlüssel)|r"
+                if rec.itemId == 9173 then
+                    badge = "|cff66ccffBehalten (Teleporter)|r"
+                elseif rec.keepNote then
+                    badge = "|cff66ccffBehalten (Zugang)|r"
+                else
+                    badge = "|cff66ccffBehalten (Schlüssel)|r"
+                end
             else
                 badge = "|cff9d9d9dSonder-Item|r"
             end
