@@ -1249,6 +1249,13 @@ function ns.StartScanner()
                                     linkItemToQuest(sourceItemId, qid)
                                 end
 
+                                local reqSrcItems = QueryQuest(qid, "requiredSourceItems")
+                                if type(reqSrcItems) == "table" then
+                                    for rIdx = 1, #reqSrcItems do
+                                        linkItemToQuest(reqSrcItems[rIdx], qid)
+                                    end
+                                end
+
                                 if starterItemIds then
                                     for sIdx = 1, #starterItemIds do
                                         local iid = starterItemIds[sIdx]
@@ -2272,6 +2279,11 @@ local KEEP_FOREVER_ITEMS = {
     [22754] = true, -- Ewige Quintessenz (MC)
 }
 
+-- Zusätzliche Quest-Zuordnungen für Forever-Items (z. B. benötigte Schlüssel aus requiredSourceItems)
+local EXTRA_ITEM_TO_QUESTS = {
+    [268520] = { 95124 }, -- Lamoras Schlüssel -> Admiral Lamora (WoW Forever)
+}
+
 local function getBagNumSlots(bag)
     if C_Container and C_Container.GetContainerNumSlots then
         return C_Container.GetContainerNumSlots(bag) or 0
@@ -2382,6 +2394,11 @@ function ns.ScanBagQuestItems()
                     if ns.itemToQuests and ns.itemToQuests[itemId] then
                         for i = 1, #ns.itemToQuests[itemId] do
                             addQ(ns.itemToQuests[itemId][i])
+                        end
+                    end
+                    if EXTRA_ITEM_TO_QUESTS[itemId] then
+                        for i = 1, #EXTRA_ITEM_TO_QUESTS[itemId] do
+                            addQ(EXTRA_ITEM_TO_QUESTS[itemId][i])
                         end
                     end
                     if QuestieDB and QuestieDB.QueryItemSingle then
