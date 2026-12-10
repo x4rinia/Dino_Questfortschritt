@@ -166,6 +166,15 @@ local RAID_ZONE_IDS = {
     [3456] = true, -- Naxxramas
 }
 
+-- Dungeon-Subzonen, die in QuestieDB eine Outdoor-Parentzone haben, aber vollständig zum Dungeon gehören
+local DUNGEON_SUBZONE_TO_INSTANCE = {
+    [133]  = 721,  -- Gnomeregan
+    [978]  = 1176, -- Zul'Farrak
+    [1417] = 1477, -- Der Tempel von Atal'Hakkar (Versunkener Tempel)
+    [1517] = 1337, -- Uldaman
+    [1717] = 491,  -- Kral der Klingenhauer
+}
+
 -- Hauptstädte & reine Hauptstadt-Instanzen (für strikte Fraktions-Trennung bei Dungeons & Drops!)
 local ALLIANCE_CAPITAL_ZONES = {
     [1519]  = true, -- Sturmwind
@@ -719,11 +728,102 @@ local function classifyQuestFaction(requiredRaces, startedBy, finishedBy, zoneId
     return "Both"
 end
 
+local itemDungeonCache = {}
+
+local function normalizeZoneForDungeonCheck(z)
+    if not z or z == 0 then return nil end
+    if DUNGEON_SUBZONE_TO_INSTANCE[z] then return DUNGEON_SUBZONE_TO_INSTANCE[z] end
+    if ZoneDB and ZoneDB.GetParentZoneId then
+        local pz = ZoneDB:GetParentZoneId(z)
+        if pz and pz > 0 then
+            return DUNGEON_SUBZONE_TO_INSTANCE[pz] or pz
+        end
+    end
+    return z
+end
+
+local function isDungeonZoneId(ez)
+    if not ez or ez <= 0 or RAID_ZONE_IDS[ez] or BG_ZONE_IDS[ez] then return false end
+    if ZoneDB and ZoneDB.IsDungeonZone and ZoneDB.IsDungeonZone(ez) then return true end
+    local ov = FOREVER_ZONE_OVERRIDES and FOREVER_ZONE_OVERRIDES[ez]
+    return ov and ov.catId == 9 or false
+end
+
+-- Prüft, ob ein Quest-Item ausschließlich in einer 5er-Instanz (nicht Raid, nicht Outdoor, nicht Händler) droppt
+local function getItemDungeonZone(itemId, requireQuestItemClass)
+    if not itemId or itemId <= 0 or not QuestieDB or not QuestieDB.QueryItemSingle then return nil end
+    local cKey = itemId .. (requireQuestItemClass and ":Q" or ":A")
+    local cached = itemDungeonCache[cKey]
+    if cached ~= nil then return cached or nil end
+
+    local vendors = QuestieDB.QueryItemSingle(itemId, "vendors")
+    if type(vendors) == "table" and #vendors > 0 then
+        itemDungeonCache[cKey] = false
+        return nil
+    end
+
+    if requireQuestItemClass then
+        local cls = QuestieDB.QueryItemSingle(itemId, "class")
+        local sq  = QuestieDB.QueryItemSingle(itemId, "startQuest")
+        if cls ~= 12 and (not sq or sq <= 0) then
+            itemDungeonCache[cKey] = false
+            return nil
+        end
+    end
+
+    local foundDung, hasOutdoor, hasRaid = nil, false, false
+    local function checkRawZone(rawZ)
+        local ez = normalizeZoneForDungeonCheck(rawZ)
+        if not ez or ez <= 0 then return end
+        if RAID_ZONE_IDS[ez] then
+            hasRaid = true
+        elseif BG_ZONE_IDS[ez] then
+            hasOutdoor = true
+        elseif isDungeonZoneId(ez) then
+            foundDung = foundDung or ez
+        else
+            hasOutdoor = true
+        end
+    end
+
+    local function scanSources(idList, queryFn, zoneKey)
+        if type(idList) ~= "table" or not queryFn then return end
+        for i = 1, #idList do
+            local eid = idList[i]
+            local sp = queryFn(eid, "spawns")
+            local sawSpawn = false
+            if type(sp) == "table" then
+                for sz in pairs(sp) do
+                    sawSpawn = true
+                    checkRawZone(sz)
+                    if hasOutdoor or hasRaid then return end
+                end
+            end
+            if not sawSpawn then
+                checkRawZone(queryFn(eid, zoneKey))
+                if hasOutdoor or hasRaid then return end
+            end
+        end
+    end
+
+    scanSources(QuestieDB.QueryItemSingle(itemId, "npcDrops"), QuestieDB.QueryNPCSingle, "zoneID")
+    if not hasOutdoor and not hasRaid then
+        scanSources(QuestieDB.QueryItemSingle(itemId, "objectDrops"), QuestieDB.QueryObjectSingle, "zoneID")
+    end
+
+    local res = (foundDung and not hasOutdoor and not hasRaid) and foundDung or false
+    itemDungeonCache[cKey] = res
+    return res or nil
+end
+
 local function resolveQuestZoneId(questId, zoneOrSort, startedBy, finishedBy)
     zoneOrSort = zoneOrSort or 0
     if zoneOrSort == -676 then return 141 end -- Nachtelfen -> Teldrassil
     if zoneOrSort == 16560 then return 16544 end -- Stadt Dalaran zusammenführen
     if zoneOrSort == 16985 then return 16667 end -- Die Terrasse des Formers zusammenführen
+    if DUNGEON_SUBZONE_TO_INSTANCE[zoneOrSort] then
+        return DUNGEON_SUBZONE_TO_INSTANCE[zoneOrSort]
+    end
 
     if zoneOrSort > 0 then
         if ZoneDB and ZoneDB.GetParentZoneId then
@@ -987,6 +1087,7 @@ function ns.StartScanner()
     wipe(ns.books)
     wipe(ns.booksById)
     wipe(ns.itemToQuests)
+    wipe(itemDungeonCache)
 
     ns.scanTotal    = #idList
     ns.scanProgress = 0
@@ -1204,6 +1305,39 @@ function ns.StartScanner()
                                 local starterItemIds = (type(startedBy) == "table" and type(startedBy[3]) == "table" and #startedBy[3] > 0) and startedBy[3] or nil
                                 local finishedObjId  = (type(finishedBy) == "table" and type(finishedBy[2]) == "table" and finishedBy[2][1]) or nil
 
+                                local dungeonZoneId = (zMeta.catId == 9 and not isRaid) and zoneId or nil
+                                local isDungeonDrop = false
+                                if not isRaid and not isPvP then
+                                    if starterItemIds then
+                                        for sIdx = 1, #starterItemIds do
+                                            local dz = getItemDungeonZone(starterItemIds[sIdx], false)
+                                            if dz then
+                                                isDungeon = true
+                                                isDungeonDrop = true
+                                                dungeonZoneId = dungeonZoneId or dz
+                                                break
+                                            end
+                                        end
+                                        if isDungeon then
+                                            isDungeonDrop = true
+                                        end
+                                    end
+                                    if (not isDungeon) and type(objectives) == "table" and type(objectives[3]) == "table" then
+                                        for oIdx = 1, #objectives[3] do
+                                            local itemObj = objectives[3][oIdx]
+                                            local iid = type(itemObj) == "table" and itemObj[1] or nil
+                                            if iid then
+                                                local dz = getItemDungeonZone(iid, true)
+                                                if dz then
+                                                    isDungeon = true
+                                                    dungeonZoneId = dz
+                                                    break
+                                                end
+                                            end
+                                        end
+                                    end
+                                end
+
                                 local qRec = {
                                     id             = qid,
                                     name           = name,
@@ -1223,6 +1357,8 @@ function ns.StartScanner()
                                     isPvP          = isPvP,
                                     isRaid         = isRaid,
                                     isDungeon      = isDungeon,
+                                    isDungeonDrop  = isDungeonDrop,
+                                    dungeonZoneId  = dungeonZoneId,
                                     isCraftingWrit = isWrit,
                                     isRepeatable   = false,
                                     isEvent        = isHoliday,
@@ -1404,6 +1540,29 @@ function ns.FinalizeScan()
         if not changed then break end
     end
 
+    -- Direkte Abgabe-Folgequests von Dungeon-Bossdrop-Quests (1 Schritt) ebenfalls der Instanz zuordnen
+    for _, q in ipairs(ns.questList) do
+        if not q.isDungeon and not q.isRaid and not q.isPvP then
+            local preList = q.preSingle or q.preGroup
+            if type(preList) == "table" and #preList > 0 then
+                local allDropPre = true
+                local inheritDung = nil
+                for i = 1, #preList do
+                    local pq = ns.quests[math.abs(preList[i])]
+                    if not pq or not (pq.isDungeon and pq.isDungeonDrop) then
+                        allDropPre = false
+                        break
+                    end
+                    inheritDung = inheritDung or pq.dungeonZoneId or ((pq.catId == 9) and pq.zoneId or nil)
+                end
+                if allDropPre then
+                    q.isDungeon = true
+                    q.dungeonZoneId = q.dungeonZoneId or inheritDung
+                end
+            end
+        end
+    end
+
     table.sort(ns.questList, function(a, b)
         if a.level ~= b.level then return a.level < b.level end
         if a.name ~= b.name then return a.name < b.name end
@@ -1476,8 +1635,8 @@ function ns.FinalizeScan()
     local dungMap = {}
     for _, q in ipairs(ns.questList) do
         if q.isDungeon and not q.isRaid then
-            local dId = (q.catId == 9) and q.zoneId or 99999
-            local dName = (q.catId == 9) and q.zoneName or "Weitere Dungeon-Quests"
+            local dId = (q.catId == 9) and q.zoneId or q.dungeonZoneId or 99999
+            local dName = (dId ~= 99999) and resolveZoneMeta(dId).name or "Weitere Dungeon-Quests"
             local dRec = dungMap[dId]
             if not dRec then
                 dRec = {
@@ -1961,7 +2120,7 @@ function ns.GetQuestStartMapInfo(q, faction)
     end
 
     local sb = q.startedBy
-    local fallbackDung = (q.catId == 9) and q.zoneId or nil
+    local fallbackDung = (q.catId == 9) and q.zoneId or q.dungeonZoneId or nil
     local best = nil
 
     -- Bei Bücherei-Quests zuerst direkt das Buch-Objekt in der Welt markieren!
