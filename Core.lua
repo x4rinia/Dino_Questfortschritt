@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.15.6"
+ns.VERSION = "1.15.7"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 

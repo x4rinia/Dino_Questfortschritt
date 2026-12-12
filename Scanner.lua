@@ -127,6 +127,25 @@ local REPEATABLE_TURNIN_BLACKLIST = {
     [91904] = true, [91905] = true, [91906] = true, [91907] = true,
 }
 
+-- Reit- & Reittier-Quests (Stufe 40 & 60 Reitkunst / Erstes Reittier / Classic Mount-Tausch): komplett ausklammern
+local RIDING_QUEST_BLACKLIST = {
+    -- Stufe 40 Reitkunst & Erstes Reittier (inkl. WoW Forever Himmelsgeborene)
+    [95511] = true, [96982] = true, [96989] = true, [96994] = true, [96996] = true,
+    [96997] = true, [97017] = true, [97018] = true, [97045] = true, [97046] = true,
+    [97074] = true, [97170] = true, [97171] = true, [97188] = true, [97194] = true,
+    [97200] = true, [97203] = true, [97204] = true, [97205] = true, [97446] = true,
+    [98166] = true, [99326] = true,
+    -- Stufe 60 Schnelles Reiten & Episches Reittier
+    [99201] = true, [99202] = true, [99203] = true, [99204] = true, [99205] = true,
+    [99206] = true, [99207] = true, [99208] = true, [99209] = true, [99210] = true,
+    [99211] = true, [99212] = true, [99213] = true, [99214] = true, [99215] = true,
+    [99216] = true, [99217] = true, [99218] = true, [99366] = true, [99367] = true,
+    -- Classic Mount-Umtausch-Quests
+    [7660]  = true, [7661]  = true, [7662]  = true, [7663]  = true, [7664]  = true,
+    [7665]  = true, [7671]  = true, [7672]  = true, [7673]  = true, [7674]  = true,
+    [7675]  = true, [7676]  = true, [7677]  = true, [7678]  = true,
+}
+
 -- Einmalige Spezial-Quests, die in der DBC sf=1 tragen, aber normale einmalige Quests sind
 local ONE_TIME_REPEATABLE_WHITELIST = {
     [2882]  = true, -- Cuergos Gold (Tanaris)
@@ -1115,7 +1134,7 @@ function ns.StartScanner()
             local isSoDRune = (not isSoDActive) and reqClasses > 0 and QuestieDB.IsSoDRuneQuest and QuestieDB.IsSoDRuneQuest(qid) or false
 
             local isLegacyPromo = (qid == 60860 or qid == 60870 or qid == 96339 or qid == 96383 or qid == 93862)
-            if not isSoDRune and not isLegacyPromo and ((not hidden) or (hidden == HIDE_ON_MAP) or isEventQuest) then
+            if not isSoDRune and not isLegacyPromo and not RIDING_QUEST_BLACKLIST[qid] and ((not hidden) or (hidden == HIDE_ON_MAP) or isEventQuest) then
                 local name = QueryQuest(qid, "name")
                 if not isInvalidQuestName(name) then
                     local isDaily   = QuestieDB.IsDailyQuest and QuestieDB.IsDailyQuest(qid) or false
