@@ -129,6 +129,7 @@ local REPEATABLE_TURNIN_BLACKLIST = {
 
 -- Einmalige Spezial-Quests, die in der DBC sf=1 tragen, aber normale einmalige Quests sind
 local ONE_TIME_REPEATABLE_WHITELIST = {
+    [2882]  = true, -- Cuergos Gold (Tanaris)
     [3861]  = true, -- GACK! / CLUCK! (Westfall-Huhn)
     [97583] = true, -- WRIGGLE. (Forever-Schleim)
 }
