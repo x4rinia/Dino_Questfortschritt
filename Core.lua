@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.16.7"
+ns.VERSION = "1.16.8"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 
@@ -254,65 +254,36 @@ local function deepCopyTable(src)
 end
 
 local charProfileReady = false
-local function applyPerCharMigration(fac, surnameKnown)
+local function applyPerCharMigration(surnameKnown)
     local db = DinoQuestfortschrittDB
     local cdb = DinoQuestfortschrittCharDB
     if not db or not cdb or not surnameKnown then return end
 
-    local fullNorm = ns.norm(ns.playerName or "")
-    if fullNorm == "xarinia elysium" then
-        if not cdb.transferredAccountToXariniaElysium then
-            cdb.completed       = type(cdb.completed) == "table" and cdb.completed or {}
-            cdb.manualCompleted = type(cdb.manualCompleted) == "table" and cdb.manualCompleted or {}
-
-            local hStore = db.factions and db.factions["Horde"]
-            if hStore then
-                for qid, v in pairs(hStore.completed or {}) do
-                    if v then cdb.completed[qid] = true end
-                end
-                for qid, v in pairs(hStore.manualCompleted or {}) do
-                    if v and not cdb.completed[qid] then cdb.manualCompleted[qid] = true end
-                end
-                if not cdb.centaurClan and (hStore.centaurClan == "Gelkis" or hStore.centaurClan == "Magram") then
-                    cdb.centaurClan = hStore.centaurClan
-                end
-            end
-
-            local legacyChar = db.chars and db.chars["Xarinia-"]
-            if legacyChar and legacyChar.faction == "Horde" then
-                for qid, v in pairs(legacyChar.completed or {}) do
-                    if v then cdb.completed[qid] = true end
-                end
-                for qid, v in pairs(legacyChar.manualCompleted or {}) do
-                    if v and not cdb.completed[qid] then cdb.manualCompleted[qid] = true end
-                end
-                if (legacyChar.classMask or 0) == (ns.playerClassMask or 0) then
-                    db.chars["Xarinia-"] = nil
-                end
-            end
-
-            cdb.ignoredFromSync = {}
-            cdb.explicitReset = nil
-            cdb.transferredAccountToXariniaElysium = true
-            cdb.perCharOnlyV3 = true
-        end
-    elseif fullNorm ~= "" and fullNorm ~= "unknown" then
-        if not cdb.perCharOnlyV4 then
-            cdb.perCharOnlyV4 = true
-            cdb.perCharOnlyV3 = true
-            cdb.transferredAccountToXariniaElysium = nil
-            cdb.ignoredFromSync = {}
-            cdb.explicitReset = nil
-            -- Direkt sauber mit Questie & Server abgleichen (nie fälschlich auf 0 blockieren)
-            if ns.SyncCompletedQuests then
-                ns.SyncCompletedQuests()
-            end
-        end
-    end
-    if fullNorm == "xarinia elysium" and not cdb.perCharOnlyV4 then
+    if not cdb.perCharOnlyV4 then
         cdb.perCharOnlyV4 = true
-        cdb.ignoredFromSync = {}
+        cdb.ignoredFromSync = nil
         cdb.explicitReset = nil
+        cdb.transferredAccountToXariniaElysium = nil
+        cdb.perCharOnlyV3 = nil
+
+        -- Vorhandene Charakter-Daten (falls bereits erfasst) in das eigene Charakter-Profil übernehmen
+        if ns.playerKey and db.chars and db.chars[ns.playerKey] then
+            local oldChar = db.chars[ns.playerKey]
+            for qid, v in pairs(oldChar.completed or {}) do
+                if v then cdb.completed[qid] = true end
+            end
+            for qid, v in pairs(oldChar.manualCompleted or {}) do
+                if v and not cdb.completed[qid] then cdb.manualCompleted[qid] = true end
+            end
+            if not cdb.centaurClan and (oldChar.centaurClan == "Gelkis" or oldChar.centaurClan == "Magram") then
+                cdb.centaurClan = oldChar.centaurClan
+            end
+        end
+
+        -- Aktuellen Stand dieses Charakters direkt mit Questie & dem Server abgleichen
+        if ns.SyncCompletedQuests then
+            ns.SyncCompletedQuests()
+        end
     end
 end
 
@@ -326,7 +297,7 @@ local function ensureCharProfile(fac, surnameKnown)
         cdb.version         = 3
         cdb.completed       = type(cdb.completed) == "table" and cdb.completed or {}
         cdb.manualCompleted = type(cdb.manualCompleted) == "table" and cdb.manualCompleted or {}
-        cdb.ignoredFromSync = type(cdb.ignoredFromSync) == "table" and cdb.ignoredFromSync or {}
+        cdb.ignoredFromSync = nil
         cdb.useCharProfile  = true
         cdb.hasCustomProfile = true
 
@@ -354,7 +325,7 @@ local function ensureCharProfile(fac, surnameKnown)
         cdb.faction = fac
     end
 
-    applyPerCharMigration(fac, surnameKnown)
+    applyPerCharMigration(surnameKnown)
 end
 
 function ns.IsUsingCharProfile()
@@ -373,7 +344,7 @@ function ns.ResetCharProfileQuests(silent)
     cdb.explicitReset = nil
     cdb.completed = {}
     cdb.manualCompleted = {}
-    cdb.ignoredFromSync = {}
+    cdb.ignoredFromSync = nil
 
     local charRec = ns.playerKey and db.chars and db.chars[ns.playerKey]
     if charRec then
@@ -381,9 +352,9 @@ function ns.ResetCharProfileQuests(silent)
         charRec.manualCompleted = {}
     end
 
-    local synced = ns.SyncCompletedQuests and ns.SyncCompletedQuests() or 0
+    if ns.SyncCompletedQuests then ns.SyncCompletedQuests() end
     if ns.scannerReady and ns.VerifyAllOpenQuestsDirect then
-        synced = synced + (ns.VerifyAllOpenQuestsDirect(true) or 0)
+        ns.VerifyAllOpenQuestsDirect(true)
     end
 
     local finalCount = 0
@@ -638,8 +609,6 @@ function ns.SetViewFaction(faction)
     if ns.UpdateMinimapTooltip then ns.UpdateMinimapTooltip() end
 end
 
-local seenActiveThisSession = {}
-
 function ns.ScanActiveQuestLog()
     wipe(ns.activeQuestLog)
     if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
@@ -670,13 +639,6 @@ function ns.ScanActiveQuestLog()
             end
         end
     end
-    local ign = DinoQuestfortschrittCharDB and DinoQuestfortschrittCharDB.ignoredFromSync
-    for qid in pairs(ns.activeQuestLog) do
-        seenActiveThisSession[qid] = true
-        if ign and ign[qid] then
-            ign[qid] = nil
-        end
-    end
 end
 
 function ns.SyncCompletedQuests(singleQuestId)
@@ -697,49 +659,38 @@ function ns.SyncCompletedQuests(singleQuestId)
     local added = 0
     local cdb = DinoQuestfortschrittCharDB
     local cdbComp = cdb and cdb.completed
-    local ign = cdb and cdb.ignoredFromSync
-    local function markDone(qid, isDirectTurnIn)
+    local function markDone(qid)
         if type(qid) == "number" and qid > 0 then
             if not facPool[qid] then
                 facPool[qid] = true
+            end
+            if not charComp[qid] then
+                charComp[qid] = true
                 added = added + 1
             end
-            if isDirectTurnIn and ign and ign[qid] then
-                ign[qid] = nil
-            end
-            local isIgnored = (ign and ign[qid]) and true or false
-            if not isIgnored then
-                if not charComp[qid] then
-                    charComp[qid] = true
-                    added = added + 1
-                end
-                if cdbComp and not cdbComp[qid] then
-                    cdbComp[qid] = true
-                    added = added + 1
-                end
+            if cdbComp and not cdbComp[qid] then
+                cdbComp[qid] = true
+                added = added + 1
             end
         end
     end
 
     if singleQuestId then
-        markDone(singleQuestId, true)
+        markDone(singleQuestId)
     end
 
     if C_QuestLog and C_QuestLog.GetAllCompletedQuestIDs then
         local ok, list = pcall(C_QuestLog.GetAllCompletedQuestIDs)
         if ok and type(list) == "table" then
             for i = 1, #list do
-                local qid = list[i]
-                markDone(qid, seenActiveThisSession[qid] and not ns.activeQuestLog[qid])
+                markDone(list[i])
             end
         end
     elseif GetQuestsCompleted then
         local ok, tbl = pcall(GetQuestsCompleted)
         if ok and type(tbl) == "table" then
             for qid, done in pairs(tbl) do
-                if done then
-                    markDone(qid, seenActiveThisSession[qid] and not ns.activeQuestLog[qid])
-                end
+                if done then markDone(qid) end
             end
         end
     end
@@ -747,7 +698,7 @@ function ns.SyncCompletedQuests(singleQuestId)
     if Questie and Questie.db and Questie.db.char and type(Questie.db.char.complete) == "table" then
         for qid, done in pairs(Questie.db.char.complete) do
             if done == true and not ns.activeQuestLog[qid] then
-                markDone(qid, seenActiveThisSession[qid] and true or false)
+                markDone(qid)
             end
         end
     end
@@ -973,25 +924,21 @@ function ns.CheckQuestCompletedDirect(rawInput, silent)
             local charRec = ns.playerKey and DinoQuestfortschrittDB.chars[ns.playerKey]
             local fStore  = DinoQuestfortschrittDB.factions and DinoQuestfortschrittDB.factions[fac]
             if flagged then
-                local ign = DinoQuestfortschrittCharDB and DinoQuestfortschrittCharDB.ignoredFromSync
-                local isIgn = (ign and ign[qid]) and true or false
-                if not isIgn then
-                    if DinoQuestfortschrittCharDB then
-                        DinoQuestfortschrittCharDB.completed = DinoQuestfortschrittCharDB.completed or {}
-                        if not DinoQuestfortschrittCharDB.completed[qid] then
-                            DinoQuestfortschrittCharDB.completed[qid] = true
-                            newlyAdded = true
-                        end
-                        if DinoQuestfortschrittCharDB.manualCompleted then
-                            DinoQuestfortschrittCharDB.manualCompleted[qid] = nil
-                        end
+                if DinoQuestfortschrittCharDB then
+                    DinoQuestfortschrittCharDB.completed = DinoQuestfortschrittCharDB.completed or {}
+                    if not DinoQuestfortschrittCharDB.completed[qid] then
+                        DinoQuestfortschrittCharDB.completed[qid] = true
+                        newlyAdded = true
                     end
-                    if charRec then
-                        charRec.completed = charRec.completed or {}
-                        if not charRec.completed[qid] then
-                            charRec.completed[qid] = true
-                            newlyAdded = true
-                        end
+                    if DinoQuestfortschrittCharDB.manualCompleted then
+                        DinoQuestfortschrittCharDB.manualCompleted[qid] = nil
+                    end
+                end
+                if charRec then
+                    charRec.completed = charRec.completed or {}
+                    if not charRec.completed[qid] then
+                        charRec.completed[qid] = true
+                        newlyAdded = true
                     end
                 end
             end
@@ -1075,22 +1022,18 @@ function ns.VerifyAllOpenQuestsDirect(silent)
     fStore.completed  = fStore.completed or {}
 
     local cdb = DinoQuestfortschrittCharDB
-    local ign = cdb and cdb.ignoredFromSync
     local found = 0
     local function checkList(list)
         if type(list) ~= "table" then return end
         for i = 1, #list do
             local q = list[i]
-            local isIgn = (ign and ign[q.id]) and true or false
-            if (q.faction == "Both" or q.faction == fac) and (not fStore.completed[q.id] or (not isIgn and not charRec.completed[q.id])) then
+            if (q.faction == "Both" or q.faction == fac) and (not charRec.completed[q.id] or (cdb and cdb.completed and not cdb.completed[q.id])) then
                 if isBlizzardQuestFlaggedCompleted(q.id) == true then
                     fStore.completed[q.id] = true
                     if fStore.manualCompleted then fStore.manualCompleted[q.id] = nil end
-                    if not isIgn then
-                        charRec.completed[q.id] = true
-                        if cdb and cdb.completed then cdb.completed[q.id] = true end
-                        if cdb and cdb.manualCompleted then cdb.manualCompleted[q.id] = nil end
-                    end
+                    charRec.completed[q.id] = true
+                    if cdb and cdb.completed then cdb.completed[q.id] = true end
+                    if cdb and cdb.manualCompleted then cdb.manualCompleted[q.id] = nil end
                     found = found + 1
                 end
             end
