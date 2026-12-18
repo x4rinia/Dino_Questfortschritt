@@ -2970,9 +2970,9 @@ local function refreshSettingsWindow()
     end
     if profileUi.hdr then
         local pName = (ns.GetPlayerDisplayName and ns.GetPlayerDisplayName()) or UnitName("player") or "Char"
-        profileUi.hdr:SetText("Aktives Charakter-Profil:")
+        profileUi.hdr:SetText("Profil:")
         if profileUi.val then
-            profileUi.val:SetText("|cff33ff66" .. pName .. "|r |cff999999(Pro Charakter getrennt)|r")
+            profileUi.val:SetText("|cff33ff66" .. pName .. "|r")
         end
     end
     for k, chk in pairs(settingsChecks) do
@@ -3008,9 +3008,9 @@ local function refreshSettingsWindow()
 
             local pName = (ns.GetPlayerDisplayName and ns.GetPlayerDisplayName()) or UnitName("player") or "Char"
             local profModeTxt = (vf == ns.playerFaction)
-                and string.format("|cff33ff66%s (Eigenes Profil)|r", pName)
+                and string.format("|cff33ff66%s|r", pName)
                 or string.format("|cff66ccffFremde Fraktion (%s)|r", vf == "Horde" and "Horde" or "Allianz")
-            list[#list + 1] = "|cffffd100Aktives Profil:|r " .. profModeTxt
+            list[#list + 1] = "|cffffd100Profil:|r " .. profModeTxt
             list[#list + 1] = string.format("|cffffd100Gesamt (%s):|r  |cffffffff%d / %d|r Quests (%s)  ·  |cff33ff66%d / %d|r Gebiete auf 100%%",
                 vf == "Horde" and "Horde" or "Allianz",
                 sum.done, sum.total, ns.FormatPercent(sum.done, sum.total),
@@ -3873,13 +3873,13 @@ local function buildSettingsWindow()
     pHdr:SetPoint("TOPLEFT", 248, -10)
     pHdr:SetPoint("RIGHT", -10, 0)
     pHdr:SetJustifyH("LEFT")
-    pHdr:SetText("Aktives Charakter-Profil:")
+    pHdr:SetText("Profil:")
 
-    local pVal = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    local pVal = box:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     pVal:SetPoint("TOPLEFT", 248, -32)
     pVal:SetPoint("RIGHT", -10, 0)
     pVal:SetJustifyH("LEFT")
-    pVal:SetText("Pro Charakter getrennt")
+    pVal:SetText("")
     profileUi.hdr, profileUi.val = pHdr, pVal
 
     local opts = {
@@ -3974,7 +3974,7 @@ local function buildSettingsWindow()
 
     if StaticPopupDialogs then
         StaticPopupDialogs["DINOQF_RESET_CHAR_PROFILE"] = {
-            text = "Möchtest du das Profil von '%s' zurücksetzen?\n\nManuelle Häkchen & alte Zwischenstände werden gelöscht und der echte Queststand direkt neu mit Questie & dem Server abgeglichen.",
+            text = "Möchtest du das Profil von '%s' zurücksetzen?\n\nManuelle Häkchen & alte Zwischenstände werden gelöscht – was bereits gemacht wurde (lt. Questie & Server), bleibt erhalten!",
             button1 = "Ja, zurücksetzen",
             button2 = "Abbrechen",
             OnAccept = function()
@@ -3989,7 +3989,7 @@ local function buildSettingsWindow()
         }
     end
 
-    local bResetChar = makeBtn(settingsFrame, "Char-Profil zurücksetzen", 175, 22)
+    local bResetChar = makeBtn(settingsFrame, "Profil zurücksetzen", 155, 22)
     bResetChar:SetPoint("BOTTOMLEFT", 16, 14)
     bResetChar:SetScript("OnClick", function()
         local pName = (ns.GetPlayerDisplayName and ns.GetPlayerDisplayName()) or UnitName("player") or "Charakter"
@@ -4001,8 +4001,8 @@ local function buildSettingsWindow()
     end)
     bResetChar:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine("Charakter-Profil zurücksetzen & mit Questie abgleichen", 1, 0.82, 0)
-        GameTooltip:AddLine("Löscht manuelle Häkchen sowie alte Profil-Daten dieses Charakters und gleicht direkt neu mit Questie & dem Server ab.\n\nNur wenn dieser Charakter noch keine Quests abgeschlossen hat, steht der Zähler danach auf 0.", 1, 1, 1, true)
+        GameTooltip:AddLine("Profil zurücksetzen & mit Questie abgleichen", 1, 0.82, 0)
+        GameTooltip:AddLine("Löscht manuelle Häkchen sowie alte Profil-Daten dieses Charakters und gleicht direkt neu mit Questie & dem Server ab.\n\nWas dieser Charakter bereits gemacht hat, bleibt dabei erhalten (nur ein neuer Charakter ohne abgeschlossene Quests steht auf 0).", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     bResetChar:SetScript("OnLeave", GameTooltip_Hide)
