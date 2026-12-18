@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.16.4"
+ns.VERSION = "1.16.6"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 
@@ -203,7 +203,7 @@ local DEFAULTS = {
         hideEvents           = true,  -- Saisonale Feiertags-/Weltevent-Quests ausblenden
         countExclusiveAsDone = true,  -- Durch Alternativwahl / Folgequest gesperrte Quests für 100% mitzählen
         autoSwitchFaction    = true,  -- Beim Einloggen automatisch auf die Fraktion des Charakters umschalten
-        onlyCurrentChar      = false, -- Standard = Accountweit; pro Charakter optional umschaltbar
+        onlyCurrentChar      = true,  -- Jedes Profil speichert getrennt pro Charakter
         showMapButton        = true,  -- Schnellbutton am Questlog anzeigen
         fontSize             = 2,     -- 1 = Klein, 2 = Normal, 3 = Groß
     },
@@ -254,85 +254,85 @@ local function deepCopyTable(src)
 end
 
 local charProfileReady = false
-local function ensureCharProfile(fac)
+local function applyPerCharMigration(fac, surnameKnown)
+    local db = DinoQuestfortschrittDB
+    local cdb = DinoQuestfortschrittCharDB
+    if not db or not cdb or not surnameKnown then return end
+
+    local fullNorm = ns.norm(ns.playerName or "")
+    if fullNorm == "xarinia elysium" then
+        if not cdb.transferredAccountToXariniaElysium then
+            cdb.completed       = type(cdb.completed) == "table" and cdb.completed or {}
+            cdb.manualCompleted = type(cdb.manualCompleted) == "table" and cdb.manualCompleted or {}
+
+            local hStore = db.factions and db.factions["Horde"]
+            if hStore then
+                for qid, v in pairs(hStore.completed or {}) do
+                    if v then cdb.completed[qid] = true end
+                end
+                for qid, v in pairs(hStore.manualCompleted or {}) do
+                    if v and not cdb.completed[qid] then cdb.manualCompleted[qid] = true end
+                end
+                if not cdb.centaurClan and (hStore.centaurClan == "Gelkis" or hStore.centaurClan == "Magram") then
+                    cdb.centaurClan = hStore.centaurClan
+                end
+            end
+
+            local legacyChar = db.chars and db.chars["Xarinia-"]
+            if legacyChar and legacyChar.faction == "Horde" then
+                for qid, v in pairs(legacyChar.completed or {}) do
+                    if v then cdb.completed[qid] = true end
+                end
+                for qid, v in pairs(legacyChar.manualCompleted or {}) do
+                    if v and not cdb.completed[qid] then cdb.manualCompleted[qid] = true end
+                end
+                if (legacyChar.classMask or 0) == (ns.playerClassMask or 0) then
+                    db.chars["Xarinia-"] = nil
+                end
+            end
+
+            cdb.ignoredFromSync = {}
+            cdb.explicitReset = nil
+            cdb.transferredAccountToXariniaElysium = true
+            cdb.perCharOnlyV3 = true
+        end
+    elseif fullNorm ~= "" and fullNorm ~= "unknown" then
+        if not cdb.perCharOnlyV3 then
+            cdb.perCharOnlyV3 = true
+            cdb.transferredAccountToXariniaElysium = nil
+            ns.ResetCharProfileQuests(true)
+        end
+    end
+end
+
+local function ensureCharProfile(fac, surnameKnown)
     if not DinoQuestfortschrittDB then return end
     local db = DinoQuestfortschrittDB
     DinoQuestfortschrittCharDB = DinoQuestfortschrittCharDB or {}
     local cdb = DinoQuestfortschrittCharDB
     if not charProfileReady then
         cdb.initialized     = true
-        cdb.version         = 2
+        cdb.version         = 3
         cdb.completed       = type(cdb.completed) == "table" and cdb.completed or {}
         cdb.manualCompleted = type(cdb.manualCompleted) == "table" and cdb.manualCompleted or {}
         cdb.ignoredFromSync = type(cdb.ignoredFromSync) == "table" and cdb.ignoredFromSync or {}
+        cdb.useCharProfile  = true
+        cdb.hasCustomProfile = true
 
-        -- Standard ist Accountweit; nur wenn ausdrücklich aktiviert nutzt der Char sein eigenes Profil
-        if cdb.useCharProfile == nil then
-            cdb.useCharProfile = false
+        if type(cdb.settings) ~= "table" then
+            cdb.settings = deepCopyTable(db.accountSettings or db.settings or DEFAULTS.settings)
         end
-        if cdb.hasCustomProfile == nil then
-            cdb.hasCustomProfile = (cdb.useCharProfile == true)
+        applyDefaults(cdb.settings, DEFAULTS.settings)
+        cdb.settings.onlyCurrentChar = true
+
+        if type(cdb.ui) ~= "table" then
+            cdb.ui = deepCopyTable(db.accountUi or db.ui or DEFAULTS.ui)
+            cdb.ui.viewFaction = nil
         end
+        applyDefaults(cdb.ui, DEFAULTS.ui)
 
-        if ns.playerKey and db.chars and db.chars[ns.playerKey] then
-            local oldChar = db.chars[ns.playerKey]
-            for qid, v in pairs(oldChar.completed or {}) do
-                if v and cdb.completed[qid] == nil then cdb.completed[qid] = true end
-            end
-            for qid, v in pairs(oldChar.manualCompleted or {}) do
-                if v and cdb.manualCompleted[qid] == nil then cdb.manualCompleted[qid] = true end
-            end
-            if not cdb.centaurClan and (oldChar.centaurClan == "Gelkis" or oldChar.centaurClan == "Magram") then
-                cdb.centaurClan = oldChar.centaurClan
-            end
-        end
-
-        -- Sicherstellen, dass accountSettings & accountUi getrennt von Einzelcharakter-Profilen gespeichert bleiben
-        if type(db.accountSettings) ~= "table" then
-            db.accountSettings = deepCopyTable(db.settings or DEFAULTS.settings)
-            db.accountSettings.onlyCurrentChar = false
-        end
-        applyDefaults(db.accountSettings, DEFAULTS.settings)
-
-        if type(db.accountUi) ~= "table" then
-            db.accountUi = deepCopyTable(db.ui or DEFAULTS.ui)
-        end
-        applyDefaults(db.accountUi, DEFAULTS.ui)
-
-        if not cdb.profileV2Migrated then
-            cdb.profileV2Migrated = true
-            db.accountSettings.onlyCurrentChar = false
-        end
-
-        if (fac == "Alliance" or fac == "Horde") and db.factions and db.factions[fac] then
-            local facComp = db.factions[fac].completed
-            if type(facComp) == "table" then
-                for qid, v in pairs(cdb.completed) do
-                    if v and not facComp[qid] then facComp[qid] = true end
-                end
-            end
-        end
-
-        if cdb.useCharProfile then
-            if type(cdb.settings) ~= "table" then
-                cdb.settings = deepCopyTable(db.accountSettings)
-            end
-            applyDefaults(cdb.settings, DEFAULTS.settings)
-            cdb.settings.onlyCurrentChar = true
-
-            if type(cdb.ui) ~= "table" then
-                cdb.ui = deepCopyTable(db.accountUi)
-                cdb.ui.viewFaction = nil
-            end
-            applyDefaults(cdb.ui, DEFAULTS.ui)
-
-            db.settings = cdb.settings
-            db.ui       = cdb.ui
-        else
-            db.accountSettings.onlyCurrentChar = false
-            db.settings = db.accountSettings
-            db.ui       = db.accountUi
-        end
+        db.settings = cdb.settings
+        db.ui       = cdb.ui
         charProfileReady = true
     end
 
@@ -342,91 +342,25 @@ local function ensureCharProfile(fac)
     if fac == "Alliance" or fac == "Horde" then
         cdb.faction = fac
     end
-end
 
-function ns.HasCustomCharProfile()
-    return DinoQuestfortschrittCharDB and DinoQuestfortschrittCharDB.hasCustomProfile == true or false
+    applyPerCharMigration(fac, surnameKnown)
 end
 
 function ns.IsUsingCharProfile()
-    return DinoQuestfortschrittCharDB and DinoQuestfortschrittCharDB.useCharProfile == true or false
+    return DinoQuestfortschrittCharDB ~= nil
 end
 
-function ns.SetCharProfileMode(useCustom)
-    local db = DinoQuestfortschrittDB
-    if not db then return end
-    ensureCharProfile(ns.playerFaction)
-    local cdb = DinoQuestfortschrittCharDB
-    local wasCustom = (cdb.hasCustomProfile == true)
-    useCustom = useCustom and true or false
-
-    if useCustom then
-        cdb.hasCustomProfile = true
-        cdb.useCharProfile = true
-        if type(cdb.settings) ~= "table" then
-            cdb.settings = deepCopyTable(db.accountSettings or DEFAULTS.settings)
-        end
-        applyDefaults(cdb.settings, DEFAULTS.settings)
-        cdb.settings.onlyCurrentChar = true
-
-        if type(cdb.ui) ~= "table" then
-            cdb.ui = deepCopyTable(db.accountUi or DEFAULTS.ui)
-            cdb.ui.viewFaction = (ns.playerFaction == "Alliance" or ns.playerFaction == "Horde") and ns.playerFaction or nil
-        end
-        applyDefaults(cdb.ui, DEFAULTS.ui)
-
-        db.settings = cdb.settings
-        db.ui       = cdb.ui
-
-        -- Neu angelegtes Einzelprofil startet sauber bei 0%, ohne accountweite Server-Quests zu erben
-        if not wasCustom then
-            ns.ResetCharProfileQuests(true)
-        end
-    else
-        cdb.useCharProfile = false
-        if type(db.accountSettings) ~= "table" then
-            db.accountSettings = deepCopyTable(db.settings or DEFAULTS.settings)
-        end
-        applyDefaults(db.accountSettings, DEFAULTS.settings)
-        db.accountSettings.onlyCurrentChar = false
-
-        if type(db.accountUi) ~= "table" then
-            db.accountUi = deepCopyTable(db.ui or DEFAULTS.ui)
-        end
-        applyDefaults(db.accountUi, DEFAULTS.ui)
-
-        db.settings = db.accountSettings
-        db.ui       = db.accountUi
-    end
-
-    ns.UpdatePlayerInfo(true)
-    ns.SyncCompletedQuests()
-    if ns.InvalidateStats then ns.InvalidateStats() end
-    if ns.ApplyFontSize then ns.ApplyFontSize() end
-    if ns.RefreshUI then ns.RefreshUI() end
-    if ns.UpdateMinimapTooltip then ns.UpdateMinimapTooltip() end
-
-    local pName = (ns.GetPlayerDisplayName and ns.GetPlayerDisplayName()) or UnitName("player") or "Charakter"
-    if useCustom then
-        if not wasCustom then
-            ns.Print(string.format("Eigenes Profil für '%s' auf 0%% angelegt (Accountweit bleibt komplett gespeichert).", pName))
-        else
-            ns.Print(string.format("Eigenes Profil für '%s' aktiviert.", pName))
-        end
-    else
-        ns.Print("Accountweites Profil (Fraktions-Sammlung) aktiviert.")
-    end
-end
-
--- Setzt alle Quests im eigenen Charakter-Profil auf 0% zurück (Accountweit bleibt unangetastet!)
+-- Setzt alle Quests im Profil dieses Charakters auf 0% zurück
 function ns.ResetCharProfileQuests(silent)
     local db = DinoQuestfortschrittDB
     if not db then return end
-    ensureCharProfile(ns.playerFaction)
+    ensureCharProfile(ns.playerFaction, false)
     ns.ScanActiveQuestLog()
 
     local cdb = DinoQuestfortschrittCharDB
+    cdb.useCharProfile = true
     cdb.hasCustomProfile = true
+    cdb.explicitReset = true
     cdb.completed = {}
     cdb.manualCompleted = {}
     cdb.ignoredFromSync = {}
@@ -437,7 +371,7 @@ function ns.ResetCharProfileQuests(silent)
         charRec.manualCompleted = {}
     end
 
-    -- Alle aktuell vom Server / Questie accountweit gemeldeten Quests für dieses Einzelprofil ausklammern,
+    -- Alle aktuell vom Server / Questie gemeldeten Quests für dieses Einzelprofil ausklammern,
     -- damit nur ab jetzt auf diesem Charakter abgeschlossene oder abgehakte Quests zählen
     local ign = cdb.ignoredFromSync
     local function addIgnore(qid)
@@ -491,7 +425,7 @@ function ns.ResetCharProfileQuests(silent)
 
     if not silent then
         local pName = (ns.GetPlayerDisplayName and ns.GetPlayerDisplayName()) or UnitName("player") or "Charakter"
-        ns.Print(string.format("Profil von '%s' wurde auf 0%% zurückgesetzt (Accountweit bleibt unverändert).", pName))
+        ns.Print(string.format("Profil von '%s' wurde auf 0%% zurückgesetzt.", pName))
     end
 end
 
@@ -562,7 +496,8 @@ function ns.UpdatePlayerInfo(isLogin)
     end
 
     if DinoQuestfortschrittDB then
-        ensureCharProfile(fac)
+        local hasDoubleReady = (surname ~= "") or (not RegionalUniqueNamesEnabled) or (not RegionalUniqueNamesEnabled()) or (not isLogin)
+        ensureCharProfile(fac, hasDoubleReady)
         local autoSwitch = DinoQuestfortschrittDB.settings and (DinoQuestfortschrittDB.settings.autoSwitchFaction ~= false)
         if (isLogin and autoSwitch and (fac == "Alliance" or fac == "Horde"))
             or (DinoQuestfortschrittDB.ui.viewFaction ~= "Alliance" and DinoQuestfortschrittDB.ui.viewFaction ~= "Horde")
@@ -597,11 +532,9 @@ function ns.UpdatePlayerInfo(isLogin)
             rec.class           = ns.playerClassName
             rec.classMask       = ns.playerClassMask
             rec.level            = UnitLevel("player") or 1
-            rec.useCharProfile   = DinoQuestfortschrittCharDB and (DinoQuestfortschrittCharDB.useCharProfile == true) or false
-            rec.hasCustomProfile = DinoQuestfortschrittCharDB and (DinoQuestfortschrittCharDB.hasCustomProfile == true) or false
             rec.completed        = rec.completed or {}
-            rec.manualCompleted = rec.manualCompleted or {}
-            if DinoQuestfortschrittCharDB and DinoQuestfortschrittCharDB.useCharProfile then
+            rec.manualCompleted  = rec.manualCompleted or {}
+            if DinoQuestfortschrittCharDB then
                 for qid, v in pairs(DinoQuestfortschrittCharDB.completed or {}) do
                     if v and not rec.completed[qid] then rec.completed[qid] = true end
                 end
@@ -1170,9 +1103,9 @@ function ns.CheckQuestCompletedDirect(rawInput, silent)
 end
 
 -- Prüft alle aktuell offenen Quests der eigenen Fraktion direkt gegen IsQuestFlaggedCompleted (ohne Questie)
-function ns.VerifyAllOpenQuestsDirect()
+function ns.VerifyAllOpenQuestsDirect(silent)
     if not DinoQuestfortschrittDB or not ns.scannerReady then
-        ns.Print("Bitte kurz warten, bis die Quest-Datenbank geladen ist.")
+        if not silent then ns.Print("Bitte kurz warten, bis die Quest-Datenbank geladen ist.") end
         return 0
     end
     ns.UpdatePlayerInfo()
@@ -1215,9 +1148,13 @@ function ns.VerifyAllOpenQuestsDirect()
         if ns.InvalidateStats then ns.InvalidateStats() end
         if ns.RefreshUI then ns.RefreshUI() end
         if ns.UpdateMinimapTooltip then ns.UpdateMinimapTooltip() end
-        ns.Print(string.format("Direkt-Prüfung abgeschlossen: %s%d bisher fehlende Quests|r wurden vom WoW-Server als erledigt bestätigt und automatisch markiert!", ns.GREEN, found))
+        if not silent then
+            ns.Print(string.format("Direkt-Prüfung abgeschlossen: %s%d bisher fehlende Quests|r wurden vom WoW-Server als erledigt bestätigt und automatisch markiert!", ns.GREEN, found))
+        end
     else
-        ns.Print("Direkt-Prüfung abgeschlossen: Alle bereits erledigten Quests dieses Charakters waren schon erfasst.")
+        if not silent then
+            ns.Print("Direkt-Prüfung abgeschlossen: Alle bereits erledigten Quests dieses Charakters waren schon erfasst.")
+        end
     end
     return found
 end
@@ -1318,15 +1255,6 @@ ev:SetScript("OnEvent", function(_, event, arg1)
             if DinoQuestfortschrittDB.settings then
                 DinoQuestfortschrittDB.settings.hideSecret = nil
             end
-            if type(DinoQuestfortschrittDB.accountSettings) ~= "table" then
-                DinoQuestfortschrittDB.accountSettings = deepCopyTable(DinoQuestfortschrittDB.settings or DEFAULTS.settings)
-                DinoQuestfortschrittDB.accountSettings.onlyCurrentChar = false
-            end
-            applyDefaults(DinoQuestfortschrittDB.accountSettings, DEFAULTS.settings)
-            if type(DinoQuestfortschrittDB.accountUi) ~= "table" then
-                DinoQuestfortschrittDB.accountUi = deepCopyTable(DinoQuestfortschrittDB.ui or DEFAULTS.ui)
-            end
-            applyDefaults(DinoQuestfortschrittDB.accountUi, DEFAULTS.ui)
             ns.UpdatePlayerInfo(true)
             if ns.SetupMinimapButton then ns.SetupMinimapButton() end
             if ns.SetupMapButtons then ns.SetupMapButtons() end

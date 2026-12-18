@@ -730,15 +730,12 @@ end
 local function refreshSummaryPage(summary)
     local isHorde = (summary.faction == "Horde")
     local facName = isHorde and "Horde" or "Allianz"
-    local isCharProf = ns.IsUsingCharProfile and ns.IsUsingCharProfile() or (db and db.settings and db.settings.onlyCurrentChar)
     local profileTag = ""
-    if isCharProf and summary.faction == ns.playerFaction then
+    if summary.faction == ns.playerFaction then
         local pName = (ns.GetPlayerDisplayName and ns.GetPlayerDisplayName()) or (UnitName and UnitName("player")) or ""
         if pName ~= "" then
             profileTag = " · " .. pName
         end
-    else
-        profileTag = " · Accountweit"
     end
 
     sumHeroIcon:SetTexture(ns.TROPHY_ICON)
@@ -2964,24 +2961,12 @@ local function refreshSettingsWindow()
     for fKey, b in pairs(factionChoiceBtns) do
         if fKey == vf then b:LockHighlight() else b:UnlockHighlight() end
     end
-    local usingChar = ns.IsUsingCharProfile and ns.IsUsingCharProfile() or false
-    local hasCustom = ns.HasCustomCharProfile and ns.HasCustomCharProfile() or false
     if profileUi.hdr then
         local pName = (ns.GetPlayerDisplayName and ns.GetPlayerDisplayName()) or UnitName("player") or "Char"
-        profileUi.hdr:SetText("Profil für " .. pName .. ":")
-    end
-    if profileUi.accBtn and profileUi.charBtn then
-        profileUi.charBtn:SetText(hasCustom and "Eigenes Profil" or "Profil anlegen")
-        if usingChar then
-            profileUi.accBtn:UnlockHighlight()
-            profileUi.charBtn:LockHighlight()
-        else
-            profileUi.accBtn:LockHighlight()
-            profileUi.charBtn:UnlockHighlight()
+        profileUi.hdr:SetText("Aktives Charakter-Profil:")
+        if profileUi.val then
+            profileUi.val:SetText("|cff33ff66" .. pName .. "|r |cff999999(Pro Charakter getrennt)|r")
         end
-    end
-    if profileUi.resetBtn then
-        profileUi.resetBtn:SetShown(usingChar or hasCustom)
     end
     for k, chk in pairs(settingsChecks) do
         if k == "minimapShow" then
@@ -3020,11 +3005,10 @@ local function refreshSettingsWindow()
                 if v then activeLogCount = activeLogCount + 1 end
             end
 
-            local usingCharProf = ns.IsUsingCharProfile and ns.IsUsingCharProfile() or (db.settings.onlyCurrentChar)
             local pName = (ns.GetPlayerDisplayName and ns.GetPlayerDisplayName()) or UnitName("player") or "Char"
-            local profModeTxt = (usingCharProf and vf == ns.playerFaction)
-                and string.format("|cff33ff66Eigenes Profil (%s)|r", pName)
-                or string.format("|cff66ccffAccountweit (%s)|r", vf == "Horde" and "Horde" or "Allianz")
+            local profModeTxt = (vf == ns.playerFaction)
+                and string.format("|cff33ff66%s (Eigenes Profil)|r", pName)
+                or string.format("|cff66ccffFremde Fraktion (%s)|r", vf == "Horde" and "Horde" or "Allianz")
             list[#list + 1] = "|cffffd100Aktives Profil:|r " .. profModeTxt
             list[#list + 1] = string.format("|cffffd100Gesamt (%s):|r  |cffffffff%d / %d|r Quests (%s)  ·  |cff33ff66%d / %d|r Gebiete auf 100%%",
                 vf == "Horde" and "Horde" or "Allianz",
@@ -3043,9 +3027,8 @@ local function refreshSettingsWindow()
                 for _, v in pairs(cRec.completed or {}) do if v then n = n + 1 end end
                 local rcLabel = ((cRec.race and cRec.race ~= "") and (cRec.race .. " ") or "") .. (cRec.class or "")
                 local isCur = (cKey == ns.playerKey) and " |cff33ff66(aktiv)|r" or ""
-                local pTag = cRec.useCharProfile and " |cff88ff99[Eigenes Profil]|r" or " |cff88ccff[Accountweit]|r"
-                charLines[#charLines + 1] = string.format("- %s%s%s (Stufe %d %s): |cffffffff%d|r Quests",
-                    cRec.name or "?", isCur, pTag, cRec.level or 1, rcLabel, n)
+                charLines[#charLines + 1] = string.format("- %s%s (Stufe %d %s): |cffffffff%d|r Quests",
+                    cRec.name or "?", isCur, cRec.level or 1, rcLabel, n)
             end
         end
         if #charLines > 0 then
@@ -3889,35 +3872,14 @@ local function buildSettingsWindow()
     pHdr:SetPoint("TOPLEFT", 248, -10)
     pHdr:SetPoint("RIGHT", -10, 0)
     pHdr:SetJustifyH("LEFT")
-    pHdr:SetText("Profil für Charakter:")
+    pHdr:SetText("Aktives Charakter-Profil:")
 
-    local bProfAcc = makeBtn(box, "Accountweit", 100, 23)
-    bProfAcc:SetPoint("TOPLEFT", 248, -30)
-    bProfAcc:SetScript("OnClick", function()
-        if ns.SetCharProfileMode then ns.SetCharProfileMode(false) end
-    end)
-    bProfAcc:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine("Accountweites Profil (Standard)", 1, 0.82, 0)
-        GameTooltip:AddLine("Der aktuelle Quest-Fortschritt ist accountweit je Fraktion geteilt. Alle Charaktere dieser Fraktion zählen gemeinsam in eine Sammlung.", 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    bProfAcc:SetScript("OnLeave", GameTooltip_Hide)
-
-    local bProfChar = makeBtn(box, "Profil anlegen", 118, 23)
-    bProfChar:SetPoint("LEFT", bProfAcc, "RIGHT", 6, 0)
-    bProfChar:SetScript("OnClick", function()
-        if ns.SetCharProfileMode then ns.SetCharProfileMode(true) end
-    end)
-    bProfChar:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        local pName = (ns.GetPlayerDisplayName and ns.GetPlayerDisplayName()) or UnitName("player") or "diesen Charakter"
-        GameTooltip:AddLine("Eigenes Charakter-Profil (" .. pName .. ")", 1, 0.82, 0)
-        GameTooltip:AddLine("Legt ein eigenes, getrenntes Profil nur für " .. pName .. " bei 0% an (oder schaltet darauf um). Dein accountweiter Fortschritt bleibt immer zusätzlich gespeichert!\n\nAb jetzt zählen in diesem Profil nur noch Quests, die du auf diesem Charakter abschließt oder per Rechtsklick abhakst (einzelne Quests lassen sich per Rechtsklick auch zurücksetzen).", 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    bProfChar:SetScript("OnLeave", GameTooltip_Hide)
-    profileUi.hdr, profileUi.accBtn, profileUi.charBtn = pHdr, bProfAcc, bProfChar
+    local pVal = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    pVal:SetPoint("TOPLEFT", 248, -32)
+    pVal:SetPoint("RIGHT", -10, 0)
+    pVal:SetJustifyH("LEFT")
+    pVal:SetText("Pro Charakter getrennt")
+    profileUi.hdr, profileUi.val = pHdr, pVal
 
     local opts = {
         {
@@ -4014,7 +3976,7 @@ local function buildSettingsWindow()
 
     if StaticPopupDialogs and not StaticPopupDialogs["DINOQF_RESET_CHAR_PROFILE"] then
         StaticPopupDialogs["DINOQF_RESET_CHAR_PROFILE"] = {
-            text = "Möchtest du alle Quests im eigenen Profil von '%s' auf 0%% zurücksetzen?\n\nDein accountweiter Fortschritt bleibt dabei komplett gespeichert!",
+            text = "Möchtest du alle Quests im Profil von '%s' auf 0%% zurücksetzen?",
             button1 = "Ja, auf 0% setzen",
             button2 = "Abbrechen",
             OnAccept = function()
@@ -4041,17 +4003,19 @@ local function buildSettingsWindow()
     end)
     bResetChar:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine("Eigenes Charakter-Profil auf 0% zurücksetzen", 1, 0.82, 0)
-        GameTooltip:AddLine("Setzt alle Quests im Einzelprofil dieses Charakters auf 0% zurück, sodass der accountweite Stand hier nicht mitzählt.\n\nDein accountweites Profil bleibt dabei komplett erhalten! Einzelne Quests kannst du im Einzelprofil auch per Rechtsklick zurücksetzen oder abhaken.", 1, 1, 1, true)
+        GameTooltip:AddLine("Charakter-Profil auf 0% zurücksetzen", 1, 0.82, 0)
+        GameTooltip:AddLine("Setzt alle Quests im Profil dieses Charakters auf 0% zurück, sodass nur noch ab jetzt abgeschlossene oder abgehakte Quests zählen.\n\nEinzelne Quests kannst du auch direkt per Rechtsklick zurücksetzen oder abhaken.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     bResetChar:SetScript("OnLeave", GameTooltip_Hide)
-    profileUi.resetBtn = bResetChar
 
     local bSync = makeBtn(settingsFrame, "Quests jetzt neu abgleichen", 190, 22)
     bSync:SetPoint("BOTTOMRIGHT", -16, 14)
     bSync:SetScript("OnClick", function()
         local added = ns.SyncCompletedQuests()
+        if ns.VerifyAllOpenQuestsDirect then
+            added = added + (ns.VerifyAllOpenQuestsDirect(true) or 0)
+        end
         ns.InvalidateStats()
         ns.RefreshUI()
         ns.Print(string.format("Queststand abgeglichen (%d neue Quests übernommen).", added))
@@ -4085,14 +4049,11 @@ function ns.RefreshUI()
                 topBar:SetStatusBarColor(0.20, 0.52, 0.92)
             end
             local modeLabel = isHorde and "Horde" or "Allianz"
-            local isCharProf = ns.IsUsingCharProfile and ns.IsUsingCharProfile() or db.settings.onlyCurrentChar
-            if isCharProf and viewFac == ns.playerFaction then
+            if viewFac == ns.playerFaction then
                 local pName = (ns.GetPlayerDisplayName and ns.GetPlayerDisplayName()) or (UnitName and UnitName("player")) or ""
                 if pName ~= "" then
                     modeLabel = modeLabel .. " · " .. pName
                 end
-            else
-                modeLabel = modeLabel .. " · Accountweit"
             end
             topBarText:SetText(string.format(
                 "Gesamt (%s):  %d / %d Quests  (%s)   ·   %d / %d Gebiete auf 100%%",

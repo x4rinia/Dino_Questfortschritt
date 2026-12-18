@@ -1849,6 +1849,7 @@ function ns.FinalizeScan()
 
     ns.scannerReady = true
     ns.SyncCompletedQuests()
+    if ns.VerifyAllOpenQuestsDirect then ns.VerifyAllOpenQuestsDirect(true) end
     ns.InvalidateStats()
     if ns.SyncAllManualHiddenToQuestie then ns.SyncAllManualHiddenToQuestie() end
     if ns.RefreshUI then ns.RefreshUI() end
