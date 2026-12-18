@@ -733,7 +733,7 @@ local function refreshSummaryPage(summary)
     local isCharProf = ns.IsUsingCharProfile and ns.IsUsingCharProfile() or (db and db.settings and db.settings.onlyCurrentChar)
     local profileTag = ""
     if isCharProf and summary.faction == ns.playerFaction then
-        local pName = UnitName and UnitName("player") or ""
+        local pName = (ns.GetPlayerDisplayName and ns.GetPlayerDisplayName()) or (UnitName and UnitName("player")) or ""
         if pName ~= "" then
             profileTag = " · " .. pName
         end
@@ -2633,7 +2633,7 @@ function CQ.refresh()
     if CQ.countText then
         CQ.countText:SetText(string.format(
             "Passend für %s: |cffffffff%d|r angezeigt (Klasse: |cff66ccff%d|r · Berufe: |cffdeb887%d|r · Offen: |cffffaa44%d|r) · Klick: Karte",
-            UnitName("player") or "Char", #CQ.rowsData, totalClass, totalProf, math.max(0, totalAvail - doneAvail)
+            (ns.GetPlayerDisplayName and ns.GetPlayerDisplayName()) or UnitName("player") or "Char", #CQ.rowsData, totalClass, totalProf, math.max(0, totalAvail - doneAvail)
         ))
     end
     CQ.updateRows()
@@ -2967,7 +2967,8 @@ local function refreshSettingsWindow()
     local usingChar = ns.IsUsingCharProfile and ns.IsUsingCharProfile() or false
     local hasCustom = ns.HasCustomCharProfile and ns.HasCustomCharProfile() or false
     if profileUi.hdr then
-        profileUi.hdr:SetText("Profil für " .. (UnitName("player") or "Char") .. ":")
+        local pName = (ns.GetPlayerDisplayName and ns.GetPlayerDisplayName()) or UnitName("player") or "Char"
+        profileUi.hdr:SetText("Profil für " .. pName .. ":")
     end
     if profileUi.accBtn and profileUi.charBtn then
         profileUi.charBtn:SetText(hasCustom and "Eigenes Profil" or "Profil anlegen")
@@ -3017,8 +3018,9 @@ local function refreshSettingsWindow()
             end
 
             local usingCharProf = ns.IsUsingCharProfile and ns.IsUsingCharProfile() or (db.settings.onlyCurrentChar)
+            local pName = (ns.GetPlayerDisplayName and ns.GetPlayerDisplayName()) or UnitName("player") or "Char"
             local profModeTxt = (usingCharProf and vf == ns.playerFaction)
-                and string.format("|cff33ff66Eigenes Profil (%s)|r", UnitName("player") or "Char")
+                and string.format("|cff33ff66Eigenes Profil (%s)|r", pName)
                 or string.format("|cff66ccffAccountweit (%s)|r", vf == "Horde" and "Horde" or "Allianz")
             list[#list + 1] = "|cffffd100Aktives Profil:|r " .. profModeTxt
             list[#list + 1] = string.format("|cffffd100Gesamt (%s):|r  |cffffffff%d / %d|r Quests (%s)  ·  |cff33ff66%d / %d|r Gebiete auf 100%%",
@@ -3046,7 +3048,7 @@ local function refreshSettingsWindow()
         if #charLines > 0 then
             table.sort(charLines)
             list[#list + 1] = " "
-            for i = 1, math.min(#charLines, 6) do
+            for i = 1, math.min(#charLines, 8) do
                 list[#list + 1] = charLines[i]
             end
         end
@@ -3882,6 +3884,8 @@ local function buildSettingsWindow()
 
     local pHdr = box:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     pHdr:SetPoint("TOPLEFT", 248, -10)
+    pHdr:SetPoint("RIGHT", -10, 0)
+    pHdr:SetJustifyH("LEFT")
     pHdr:SetText("Profil für Charakter:")
 
     local bProfAcc = makeBtn(box, "Accountweit", 100, 23)
@@ -3904,7 +3908,7 @@ local function buildSettingsWindow()
     end)
     bProfChar:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        local pName = UnitName("player") or "diesen Charakter"
+        local pName = (ns.GetPlayerDisplayName and ns.GetPlayerDisplayName()) or UnitName("player") or "diesen Charakter"
         GameTooltip:AddLine("Eigenes Charakter-Profil (" .. pName .. ")", 1, 0.82, 0)
         GameTooltip:AddLine("Legt ein eigenes, getrenntes Profil nur für " .. pName .. " an (oder schaltet darauf um). Es zählt dann nur der eigene Queststand dieses Charakters – du kannst jederzeit zwischen Accountweit und Eigenes Profil wechseln.", 1, 1, 1, true)
         GameTooltip:Show()
@@ -4044,7 +4048,7 @@ function ns.RefreshUI()
             local modeLabel = isHorde and "Horde" or "Allianz"
             local isCharProf = ns.IsUsingCharProfile and ns.IsUsingCharProfile() or db.settings.onlyCurrentChar
             if isCharProf and viewFac == ns.playerFaction then
-                local pName = UnitName and UnitName("player") or ""
+                local pName = (ns.GetPlayerDisplayName and ns.GetPlayerDisplayName()) or (UnitName and UnitName("player")) or ""
                 if pName ~= "" then
                     modeLabel = modeLabel .. " · " .. pName
                 end

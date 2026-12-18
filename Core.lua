@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.16.2"
+ns.VERSION = "1.16.3"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 
@@ -335,8 +335,8 @@ local function ensureCharProfile(fac)
         charProfileReady = true
     end
 
-    cdb.name      = UnitName("player") or cdb.name or "Unknown"
-    cdb.realm     = (GetRealmName and GetRealmName()) or cdb.realm or "Realm"
+    cdb.name      = (ns.playerName and ns.playerName ~= "" and ns.playerName) or (ns.GetPlayerDisplayName and ns.GetPlayerDisplayName()) or cdb.name or "Unknown"
+    cdb.realm     = (GetRealmName and GetRealmName()) or cdb.realm or ""
     cdb.playerKey = ns.playerKey or cdb.playerKey
     if fac == "Alliance" or fac == "Horde" then
         cdb.faction = fac
@@ -400,7 +400,7 @@ function ns.SetCharProfileMode(useCustom)
     if ns.RefreshUI then ns.RefreshUI() end
     if ns.UpdateMinimapTooltip then ns.UpdateMinimapTooltip() end
 
-    local pName = UnitName and UnitName("player") or "Charakter"
+    local pName = (ns.GetPlayerDisplayName and ns.GetPlayerDisplayName()) or UnitName("player") or "Charakter"
     if useCustom then
         if not wasCustom then
             ns.Print(string.format("Eigenes Profil für '%s' angelegt und aktiviert.", pName))
@@ -412,8 +412,9 @@ function ns.SetCharProfileMode(useCustom)
     end
 end
 
--- Laufzeit-Infos zum aktuellen Spieler (inkl. Rasse & Klasse!)
+-- Laufzeit-Infos zum aktuellen Spieler (inkl. WoW-Forever-Doppelnamen, Rasse & Klasse!)
 ns.playerKey       = nil
+ns.playerName      = ""
 ns.playerFaction   = "Alliance"
 ns.playerRaceName  = ""
 ns.playerClassName = ""
@@ -421,10 +422,42 @@ ns.playerRaceMask  = 0
 ns.playerClassMask = 0
 ns.activeQuestLog  = {} -- [questId] = true
 
+function ns.GetPlayerDisplayName()
+    local first, second
+    if type(UnitNameUnmodified) == "function" then
+        first, second = UnitNameUnmodified("player")
+    end
+    if not first or first == "" then
+        if type(UnitFullName) == "function" then
+            first, second = UnitFullName("player")
+        end
+    end
+    if (not first or first == "") and UnitName then
+        first, second = UnitName("player")
+    end
+    first = (type(first) == "string" and first ~= "") and first or "Unknown"
+    if type(second) == "string" and second ~= "" then
+        return first .. " " .. second, first, second
+    end
+    if type(GetUnitName) == "function" then
+        local full = GetUnitName("player", true)
+        if type(full) == "string" and full ~= "" and full ~= first then
+            local clean = full:gsub("%-", " ")
+            return clean, first, ""
+        end
+    end
+    return first, first, ""
+end
+
 function ns.UpdatePlayerInfo(isLogin)
-    local name = UnitName("player") or "Unknown"
-    local realm = GetRealmName and GetRealmName() or "Realm"
-    ns.playerKey = name .. "-" .. realm
+    local fullName, firstName, surname = ns.GetPlayerDisplayName()
+    local realm = GetRealmName and GetRealmName() or ""
+    ns.playerName = fullName
+    if realm ~= "" then
+        ns.playerKey = fullName .. "-" .. realm
+    else
+        ns.playerKey = fullName
+    end
 
     local fac = UnitFactionGroup and UnitFactionGroup("player")
     if fac == "Alliance" or fac == "Horde" then
@@ -456,12 +489,24 @@ function ns.UpdatePlayerInfo(isLogin)
 
         if fac == "Alliance" or fac == "Horde" then
             local chars = DinoQuestfortschrittDB.chars
+            local legacyKey = firstName .. "-" .. realm
+            if legacyKey ~= ns.playerKey and chars[legacyKey] then
+                local leg = chars[legacyKey]
+                if (not chars[ns.playerKey])
+                    and leg.faction == fac
+                    and (leg.classMask or 0) == (ns.playerClassMask or 0)
+                    and (leg.raceMask or 0) == (ns.playerRaceMask or 0)
+                then
+                    chars[ns.playerKey] = leg
+                    chars[legacyKey] = nil
+                end
+            end
             local rec = chars[ns.playerKey]
             if not rec then
                 rec = { completed = {}, manualCompleted = {} }
                 chars[ns.playerKey] = rec
             end
-            rec.name            = name
+            rec.name            = fullName
             rec.realm           = realm
             rec.faction         = fac
             rec.race            = ns.playerRaceName
