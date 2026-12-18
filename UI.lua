@@ -8,7 +8,7 @@ local DUNG_W, DUNG_H     = 640, 500
 local REPEAT_W, REPEAT_H = 690, 500
 local CHECK_W, CHECK_H   = 560, 485
 local COORDS_W, COORDS_H = 425, 225
-local SET_W, SET_H       = 505, 562
+local SET_W, SET_H       = 520, 545
 local BACKDROP = BackdropTemplateMixin and "BackdropTemplate" or nil
 local FONT_SIZES = { [1] = 10, [2] = 12, [3] = 14 }
 
@@ -70,6 +70,7 @@ local CQ = { W = 690, H = 500, ROW_H = 24, NUM_ROWS = 14, rowsUI = {}, rowsData 
 -- Extra-Fenster: Einstellungen & Quest prüfen (inkl. Taschen-Quest-Items)
 local settingsChecks    = {}
 local factionChoiceBtns = {}
+local profileUi         = {}
 local charInfoText
 local bagScroll, bagRowsUI = nil, {}
 local bagRowsData          = {}
@@ -241,6 +242,7 @@ local function applyFontSize()
         if k == idx then btn:LockHighlight() else btn:UnlockHighlight() end
     end
 end
+ns.ApplyFontSize = applyFontSize
 
 local function statusIcon(st)
     if st == "completed" or st == "manual_completed" then
@@ -728,13 +730,15 @@ end
 local function refreshSummaryPage(summary)
     local isHorde = (summary.faction == "Horde")
     local facName = isHorde and "Horde" or "Allianz"
-    local db = DinoQuestfortschrittDB
+    local isCharProf = ns.IsUsingCharProfile and ns.IsUsingCharProfile() or (db and db.settings and db.settings.onlyCurrentChar)
     local profileTag = ""
-    if db and db.settings and db.settings.onlyCurrentChar and summary.faction == ns.playerFaction then
+    if isCharProf and summary.faction == ns.playerFaction then
         local pName = UnitName and UnitName("player") or ""
         if pName ~= "" then
             profileTag = " · " .. pName
         end
+    else
+        profileTag = " · Accountweit"
     end
 
     sumHeroIcon:SetTexture(ns.TROPHY_ICON)
@@ -2960,6 +2964,21 @@ local function refreshSettingsWindow()
     for fKey, b in pairs(factionChoiceBtns) do
         if fKey == vf then b:LockHighlight() else b:UnlockHighlight() end
     end
+    local usingChar = ns.IsUsingCharProfile and ns.IsUsingCharProfile() or false
+    local hasCustom = ns.HasCustomCharProfile and ns.HasCustomCharProfile() or false
+    if profileUi.hdr then
+        profileUi.hdr:SetText("Profil für " .. (UnitName("player") or "Char") .. ":")
+    end
+    if profileUi.accBtn and profileUi.charBtn then
+        profileUi.charBtn:SetText(hasCustom and "Eigenes Profil" or "Profil anlegen")
+        if usingChar then
+            profileUi.accBtn:UnlockHighlight()
+            profileUi.charBtn:LockHighlight()
+        else
+            profileUi.accBtn:LockHighlight()
+            profileUi.charBtn:UnlockHighlight()
+        end
+    end
     for k, chk in pairs(settingsChecks) do
         if k == "minimapShow" then
             chk:SetChecked(not db.minimap.hide)
@@ -2997,9 +3016,10 @@ local function refreshSettingsWindow()
                 if v then activeLogCount = activeLogCount + 1 end
             end
 
-            local profModeTxt = (db.settings.onlyCurrentChar and vf == ns.playerFaction)
+            local usingCharProf = ns.IsUsingCharProfile and ns.IsUsingCharProfile() or (db.settings.onlyCurrentChar)
+            local profModeTxt = (usingCharProf and vf == ns.playerFaction)
                 and string.format("|cff33ff66Eigenes Profil (%s)|r", UnitName("player") or "Char")
-                or string.format("|cff66ccffFraktions-Sammlung (%s)|r", vf == "Horde" and "Horde" or "Allianz")
+                or string.format("|cff66ccffAccountweit (%s)|r", vf == "Horde" and "Horde" or "Allianz")
             list[#list + 1] = "|cffffd100Aktives Profil:|r " .. profModeTxt
             list[#list + 1] = string.format("|cffffd100Gesamt (%s):|r  |cffffffff%d / %d|r Quests (%s)  ·  |cff33ff66%d / %d|r Gebiete auf 100%%",
                 vf == "Horde" and "Horde" or "Allianz",
@@ -3018,8 +3038,9 @@ local function refreshSettingsWindow()
                 for _, v in pairs(cRec.completed or {}) do if v then n = n + 1 end end
                 local rcLabel = ((cRec.race and cRec.race ~= "") and (cRec.race .. " ") or "") .. (cRec.class or "")
                 local isCur = (cKey == ns.playerKey) and " |cff33ff66(aktiv)|r" or ""
-                charLines[#charLines + 1] = string.format("- %s%s (Stufe %d %s): |cffffffff%d|r Quests",
-                    cRec.name or "?", isCur, cRec.level or 1, rcLabel, n)
+                local pTag = cRec.useCharProfile and " |cff88ff99[Eigenes Profil]|r" or " |cff88ccff[Accountweit]|r"
+                charLines[#charLines + 1] = string.format("- %s%s%s (Stufe %d %s): |cffffffff%d|r Quests",
+                    cRec.name or "?", isCur, pTag, cRec.level or 1, rcLabel, n)
             end
         end
         if #charLines > 0 then
@@ -3848,16 +3869,48 @@ local function buildSettingsWindow()
 
     local fHdr = box:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     fHdr:SetPoint("TOPLEFT", 12, -10)
-    fHdr:SetText("Gewählte Fraktion (1 Fortschrittsbalken):")
+    fHdr:SetText("Gewählte Fraktion:")
 
-    local bAlli = makeBtn(box, ns.ICON_ALLIANCE .. " Allianz", 115, 23)
+    local bAlli = makeBtn(box, ns.ICON_ALLIANCE .. " Allianz", 108, 23)
     bAlli:SetPoint("TOPLEFT", 12, -30)
     bAlli:SetScript("OnClick", function() ns.SetViewFaction("Alliance") end)
 
-    local bHord = makeBtn(box, ns.ICON_HORDE .. " Horde", 115, 23)
-    bHord:SetPoint("LEFT", bAlli, "RIGHT", 8, 0)
+    local bHord = makeBtn(box, ns.ICON_HORDE .. " Horde", 108, 23)
+    bHord:SetPoint("LEFT", bAlli, "RIGHT", 6, 0)
     bHord:SetScript("OnClick", function() ns.SetViewFaction("Horde") end)
     factionChoiceBtns.Alliance, factionChoiceBtns.Horde = bAlli, bHord
+
+    local pHdr = box:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    pHdr:SetPoint("TOPLEFT", 248, -10)
+    pHdr:SetText("Profil für Charakter:")
+
+    local bProfAcc = makeBtn(box, "Accountweit", 100, 23)
+    bProfAcc:SetPoint("TOPLEFT", 248, -30)
+    bProfAcc:SetScript("OnClick", function()
+        if ns.SetCharProfileMode then ns.SetCharProfileMode(false) end
+    end)
+    bProfAcc:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Accountweites Profil (Standard)", 1, 0.82, 0)
+        GameTooltip:AddLine("Der aktuelle Quest-Fortschritt ist accountweit je Fraktion geteilt. Alle Charaktere dieser Fraktion zählen gemeinsam in eine Sammlung.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    bProfAcc:SetScript("OnLeave", GameTooltip_Hide)
+
+    local bProfChar = makeBtn(box, "Profil anlegen", 118, 23)
+    bProfChar:SetPoint("LEFT", bProfAcc, "RIGHT", 6, 0)
+    bProfChar:SetScript("OnClick", function()
+        if ns.SetCharProfileMode then ns.SetCharProfileMode(true) end
+    end)
+    bProfChar:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        local pName = UnitName("player") or "diesen Charakter"
+        GameTooltip:AddLine("Eigenes Charakter-Profil (" .. pName .. ")", 1, 0.82, 0)
+        GameTooltip:AddLine("Legt ein eigenes, getrenntes Profil nur für " .. pName .. " an (oder schaltet darauf um). Es zählt dann nur der eigene Queststand dieses Charakters – du kannst jederzeit zwischen Accountweit und Eigenes Profil wechseln.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    bProfChar:SetScript("OnLeave", GameTooltip_Hide)
+    profileUi.hdr, profileUi.accBtn, profileUi.charBtn = pHdr, bProfAcc, bProfChar
 
     local opts = {
         {
@@ -3894,11 +3947,6 @@ local function buildSettingsWindow()
             key   = "autoSwitchFaction",
             label = "Beim Einloggen automatisch zur Fraktion des Charakters wechseln",
             desc  = "Aktiviert (empfohlen): Loggst du dich mit einem Allianz-Char ein, schaltet das Addon automatisch auf Allianz um und speichert dessen Allianz-Quests. Bei einem Horde-Char schaltet es automatisch auf Horde um.",
-        },
-        {
-            key   = "onlyCurrentChar",
-            label = "Eigenes Charakter-Profil verwenden (nur dieser Charakter)",
-            desc  = "Aktiviert (Standard): Jeder Charakter nutzt sein eigenes gespeichertes Profil (eigener Quest-Fortschritt, eigene manuelle Häkchen & eigene Einstellungen pro Charakter).\n\nDeaktiviert: Alle Charaktere derselben Fraktion zählen gemeinsam in eine Fraktions-Sammlung.",
         },
         {
             key   = "minimapShow",
@@ -3994,11 +4042,14 @@ function ns.RefreshUI()
                 topBar:SetStatusBarColor(0.20, 0.52, 0.92)
             end
             local modeLabel = isHorde and "Horde" or "Allianz"
-            if db.settings.onlyCurrentChar and viewFac == ns.playerFaction then
+            local isCharProf = ns.IsUsingCharProfile and ns.IsUsingCharProfile() or db.settings.onlyCurrentChar
+            if isCharProf and viewFac == ns.playerFaction then
                 local pName = UnitName and UnitName("player") or ""
                 if pName ~= "" then
                     modeLabel = modeLabel .. " · " .. pName
                 end
+            else
+                modeLabel = modeLabel .. " · Accountweit"
             end
             topBarText:SetText(string.format(
                 "Gesamt (%s):  %d / %d Quests  (%s)   ·   %d / %d Gebiete auf 100%%",
