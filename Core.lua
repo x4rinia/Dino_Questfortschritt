@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.16.3"
+ns.VERSION = "1.16.4"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 
@@ -264,6 +264,7 @@ local function ensureCharProfile(fac)
         cdb.version         = 2
         cdb.completed       = type(cdb.completed) == "table" and cdb.completed or {}
         cdb.manualCompleted = type(cdb.manualCompleted) == "table" and cdb.manualCompleted or {}
+        cdb.ignoredFromSync = type(cdb.ignoredFromSync) == "table" and cdb.ignoredFromSync or {}
 
         -- Standard ist Accountweit; nur wenn ausdrücklich aktiviert nutzt der Char sein eigenes Profil
         if cdb.useCharProfile == nil then
@@ -376,6 +377,11 @@ function ns.SetCharProfileMode(useCustom)
 
         db.settings = cdb.settings
         db.ui       = cdb.ui
+
+        -- Neu angelegtes Einzelprofil startet sauber bei 0%, ohne accountweite Server-Quests zu erben
+        if not wasCustom then
+            ns.ResetCharProfileQuests(true)
+        end
     else
         cdb.useCharProfile = false
         if type(db.accountSettings) ~= "table" then
@@ -403,12 +409,89 @@ function ns.SetCharProfileMode(useCustom)
     local pName = (ns.GetPlayerDisplayName and ns.GetPlayerDisplayName()) or UnitName("player") or "Charakter"
     if useCustom then
         if not wasCustom then
-            ns.Print(string.format("Eigenes Profil für '%s' angelegt und aktiviert.", pName))
+            ns.Print(string.format("Eigenes Profil für '%s' auf 0%% angelegt (Accountweit bleibt komplett gespeichert).", pName))
         else
             ns.Print(string.format("Eigenes Profil für '%s' aktiviert.", pName))
         end
     else
         ns.Print("Accountweites Profil (Fraktions-Sammlung) aktiviert.")
+    end
+end
+
+-- Setzt alle Quests im eigenen Charakter-Profil auf 0% zurück (Accountweit bleibt unangetastet!)
+function ns.ResetCharProfileQuests(silent)
+    local db = DinoQuestfortschrittDB
+    if not db then return end
+    ensureCharProfile(ns.playerFaction)
+    ns.ScanActiveQuestLog()
+
+    local cdb = DinoQuestfortschrittCharDB
+    cdb.hasCustomProfile = true
+    cdb.completed = {}
+    cdb.manualCompleted = {}
+    cdb.ignoredFromSync = {}
+
+    local charRec = ns.playerKey and db.chars and db.chars[ns.playerKey]
+    if charRec then
+        charRec.completed = {}
+        charRec.manualCompleted = {}
+    end
+
+    -- Alle aktuell vom Server / Questie accountweit gemeldeten Quests für dieses Einzelprofil ausklammern,
+    -- damit nur ab jetzt auf diesem Charakter abgeschlossene oder abgehakte Quests zählen
+    local ign = cdb.ignoredFromSync
+    local function addIgnore(qid)
+        if type(qid) == "number" and qid > 0 and not (ns.activeQuestLog and ns.activeQuestLog[qid]) then
+            ign[qid] = true
+        end
+    end
+
+    if C_QuestLog and C_QuestLog.GetAllCompletedQuestIDs then
+        local ok, list = pcall(C_QuestLog.GetAllCompletedQuestIDs)
+        if ok and type(list) == "table" then
+            for i = 1, #list do addIgnore(list[i]) end
+        end
+    elseif GetQuestsCompleted then
+        local ok, tbl = pcall(GetQuestsCompleted)
+        if ok and type(tbl) == "table" then
+            for qid, done in pairs(tbl) do
+                if done then addIgnore(qid) end
+            end
+        end
+    end
+
+    if Questie and Questie.db and Questie.db.char and type(Questie.db.char.complete) == "table" then
+        for qid, done in pairs(Questie.db.char.complete) do
+            if done == true then addIgnore(qid) end
+        end
+    end
+
+    local isBlizzDone = C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted or IsQuestFlaggedCompleted
+    if type(isBlizzDone) == "function" then
+        local function scanList(lst)
+            if type(lst) ~= "table" then return end
+            for i = 1, #lst do
+                local q = lst[i]
+                if q and q.id and not ign[q.id] then
+                    local ok, res = pcall(isBlizzDone, q.id)
+                    if ok and res == true then
+                        addIgnore(q.id)
+                    end
+                end
+            end
+        end
+        scanList(ns.questList)
+        scanList(ns.books)
+        scanList(ns.charQuests)
+    end
+
+    if ns.InvalidateStats then ns.InvalidateStats() end
+    if ns.RefreshUI then ns.RefreshUI() end
+    if ns.UpdateMinimapTooltip then ns.UpdateMinimapTooltip() end
+
+    if not silent then
+        local pName = (ns.GetPlayerDisplayName and ns.GetPlayerDisplayName()) or UnitName("player") or "Charakter"
+        ns.Print(string.format("Profil von '%s' wurde auf 0%% zurückgesetzt (Accountweit bleibt unverändert).", pName))
     end
 end
 
@@ -518,7 +601,7 @@ function ns.UpdatePlayerInfo(isLogin)
             rec.hasCustomProfile = DinoQuestfortschrittCharDB and (DinoQuestfortschrittCharDB.hasCustomProfile == true) or false
             rec.completed        = rec.completed or {}
             rec.manualCompleted = rec.manualCompleted or {}
-            if DinoQuestfortschrittCharDB then
+            if DinoQuestfortschrittCharDB and DinoQuestfortschrittCharDB.useCharProfile then
                 for qid, v in pairs(DinoQuestfortschrittCharDB.completed or {}) do
                     if v and not rec.completed[qid] then rec.completed[qid] = true end
                 end
@@ -650,6 +733,8 @@ function ns.SetViewFaction(faction)
     if ns.UpdateMinimapTooltip then ns.UpdateMinimapTooltip() end
 end
 
+local seenActiveThisSession = {}
+
 function ns.ScanActiveQuestLog()
     wipe(ns.activeQuestLog)
     if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
@@ -680,6 +765,13 @@ function ns.ScanActiveQuestLog()
             end
         end
     end
+    local ign = DinoQuestfortschrittCharDB and DinoQuestfortschrittCharDB.ignoredFromSync
+    for qid in pairs(ns.activeQuestLog) do
+        seenActiveThisSession[qid] = true
+        if ign and ign[qid] then
+            ign[qid] = nil
+        end
+    end
 end
 
 function ns.SyncCompletedQuests(singleQuestId)
@@ -698,38 +790,51 @@ function ns.SyncCompletedQuests(singleQuestId)
     local charComp = charRec.completed
 
     local added = 0
-    local cdbComp = DinoQuestfortschrittCharDB and DinoQuestfortschrittCharDB.completed
-    local function markDone(qid)
+    local cdb = DinoQuestfortschrittCharDB
+    local cdbComp = cdb and cdb.completed
+    local ign = cdb and cdb.ignoredFromSync
+    local function markDone(qid, isDirectTurnIn)
         if type(qid) == "number" and qid > 0 then
-            if not charComp[qid] then
-                charComp[qid] = true
-                added = added + 1
-            end
-            if cdbComp and not cdbComp[qid] then
-                cdbComp[qid] = true
-            end
             if not facPool[qid] then
                 facPool[qid] = true
+                added = added + 1
+            end
+            if isDirectTurnIn and ign and ign[qid] then
+                ign[qid] = nil
+            end
+            local isIgnored = (ign and ign[qid]) and true or false
+            if not isIgnored then
+                if not charComp[qid] then
+                    charComp[qid] = true
+                    added = added + 1
+                end
+                if cdbComp and not cdbComp[qid] then
+                    cdbComp[qid] = true
+                    added = added + 1
+                end
             end
         end
     end
 
     if singleQuestId then
-        markDone(singleQuestId)
+        markDone(singleQuestId, true)
     end
 
     if C_QuestLog and C_QuestLog.GetAllCompletedQuestIDs then
         local ok, list = pcall(C_QuestLog.GetAllCompletedQuestIDs)
         if ok and type(list) == "table" then
             for i = 1, #list do
-                markDone(list[i])
+                local qid = list[i]
+                markDone(qid, seenActiveThisSession[qid] and not ns.activeQuestLog[qid])
             end
         end
     elseif GetQuestsCompleted then
         local ok, tbl = pcall(GetQuestsCompleted)
         if ok and type(tbl) == "table" then
             for qid, done in pairs(tbl) do
-                if done then markDone(qid) end
+                if done then
+                    markDone(qid, seenActiveThisSession[qid] and not ns.activeQuestLog[qid])
+                end
             end
         end
     end
@@ -737,7 +842,7 @@ function ns.SyncCompletedQuests(singleQuestId)
     if Questie and Questie.db and Questie.db.char and type(Questie.db.char.complete) == "table" then
         for qid, done in pairs(Questie.db.char.complete) do
             if done == true and not ns.activeQuestLog[qid] then
-                markDone(qid)
+                markDone(qid, seenActiveThisSession[qid] and true or false)
             end
         end
     end
@@ -864,6 +969,22 @@ function ns.ToggleManualQuestDone(questId, faction, questName)
     faction = faction or ns.GetViewFaction()
     local comp = ns.GetCompletionTable(faction)
     if comp[questId] then
+        -- Im eigenen Charakter-Profil lassen sich auch einzelne erledigte Quests wieder zurücksetzen!
+        if ns.IsUsingCharProfile and ns.IsUsingCharProfile() and faction == ns.playerFaction and DinoQuestfortschrittCharDB then
+            local cdb = DinoQuestfortschrittCharDB
+            if type(cdb.completed) == "table" then cdb.completed[questId] = nil end
+            if type(cdb.manualCompleted) == "table" then cdb.manualCompleted[questId] = nil end
+            cdb.ignoredFromSync = cdb.ignoredFromSync or {}
+            cdb.ignoredFromSync[questId] = true
+            local charRec = ns.playerKey and db.chars and db.chars[ns.playerKey]
+            if charRec and charRec.completed then charRec.completed[questId] = nil end
+            if charRec and charRec.manualCompleted then charRec.manualCompleted[questId] = nil end
+            if ns.InvalidateStats then ns.InvalidateStats() end
+            if ns.RefreshUI then ns.RefreshUI() end
+            if ns.UpdateMinimapTooltip then ns.UpdateMinimapTooltip() end
+            ns.Print(string.format("Quest '%s' (#%d) in diesem Charakter-Profil zurückgesetzt (Accountweit bleibt erhalten).", tostring(questName or "Quest"), questId))
+            return false
+        end
         ns.Print(string.format("'%s' (#%d) ist bereits offiziell erledigt.", tostring(questName or "Quest"), questId))
         return false
     end
@@ -963,21 +1084,25 @@ function ns.CheckQuestCompletedDirect(rawInput, silent)
             local charRec = ns.playerKey and DinoQuestfortschrittDB.chars[ns.playerKey]
             local fStore  = DinoQuestfortschrittDB.factions and DinoQuestfortschrittDB.factions[fac]
             if flagged then
-                if DinoQuestfortschrittCharDB then
-                    DinoQuestfortschrittCharDB.completed = DinoQuestfortschrittCharDB.completed or {}
-                    if not DinoQuestfortschrittCharDB.completed[qid] then
-                        DinoQuestfortschrittCharDB.completed[qid] = true
-                        newlyAdded = true
+                local ign = DinoQuestfortschrittCharDB and DinoQuestfortschrittCharDB.ignoredFromSync
+                local isIgn = (ign and ign[qid]) and true or false
+                if not isIgn then
+                    if DinoQuestfortschrittCharDB then
+                        DinoQuestfortschrittCharDB.completed = DinoQuestfortschrittCharDB.completed or {}
+                        if not DinoQuestfortschrittCharDB.completed[qid] then
+                            DinoQuestfortschrittCharDB.completed[qid] = true
+                            newlyAdded = true
+                        end
+                        if DinoQuestfortschrittCharDB.manualCompleted then
+                            DinoQuestfortschrittCharDB.manualCompleted[qid] = nil
+                        end
                     end
-                    if DinoQuestfortschrittCharDB.manualCompleted then
-                        DinoQuestfortschrittCharDB.manualCompleted[qid] = nil
-                    end
-                end
-                if charRec then
-                    charRec.completed = charRec.completed or {}
-                    if not charRec.completed[qid] then
-                        charRec.completed[qid] = true
-                        newlyAdded = true
+                    if charRec then
+                        charRec.completed = charRec.completed or {}
+                        if not charRec.completed[qid] then
+                            charRec.completed[qid] = true
+                            newlyAdded = true
+                        end
                     end
                 end
             end
@@ -1061,18 +1186,22 @@ function ns.VerifyAllOpenQuestsDirect()
     fStore.completed  = fStore.completed or {}
 
     local cdb = DinoQuestfortschrittCharDB
+    local ign = cdb and cdb.ignoredFromSync
     local found = 0
     local function checkList(list)
         if type(list) ~= "table" then return end
         for i = 1, #list do
             local q = list[i]
-            if (q.faction == "Both" or q.faction == fac) and (not charRec.completed[q.id] or not fStore.completed[q.id]) then
+            local isIgn = (ign and ign[q.id]) and true or false
+            if (q.faction == "Both" or q.faction == fac) and (not fStore.completed[q.id] or (not isIgn and not charRec.completed[q.id])) then
                 if isBlizzardQuestFlaggedCompleted(q.id) == true then
-                    charRec.completed[q.id] = true
-                    fStore.completed[q.id]  = true
-                    if cdb and cdb.completed then cdb.completed[q.id] = true end
+                    fStore.completed[q.id] = true
                     if fStore.manualCompleted then fStore.manualCompleted[q.id] = nil end
-                    if cdb and cdb.manualCompleted then cdb.manualCompleted[q.id] = nil end
+                    if not isIgn then
+                        charRec.completed[q.id] = true
+                        if cdb and cdb.completed then cdb.completed[q.id] = true end
+                        if cdb and cdb.manualCompleted then cdb.manualCompleted[q.id] = nil end
+                    end
                     found = found + 1
                 end
             end

@@ -2980,6 +2980,9 @@ local function refreshSettingsWindow()
             profileUi.charBtn:UnlockHighlight()
         end
     end
+    if profileUi.resetBtn then
+        profileUi.resetBtn:SetShown(usingChar or hasCustom)
+    end
     for k, chk in pairs(settingsChecks) do
         if k == "minimapShow" then
             chk:SetChecked(not db.minimap.hide)
@@ -3910,7 +3913,7 @@ local function buildSettingsWindow()
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         local pName = (ns.GetPlayerDisplayName and ns.GetPlayerDisplayName()) or UnitName("player") or "diesen Charakter"
         GameTooltip:AddLine("Eigenes Charakter-Profil (" .. pName .. ")", 1, 0.82, 0)
-        GameTooltip:AddLine("Legt ein eigenes, getrenntes Profil nur für " .. pName .. " an (oder schaltet darauf um). Es zählt dann nur der eigene Queststand dieses Charakters – du kannst jederzeit zwischen Accountweit und Eigenes Profil wechseln.", 1, 1, 1, true)
+        GameTooltip:AddLine("Legt ein eigenes, getrenntes Profil nur für " .. pName .. " bei 0% an (oder schaltet darauf um). Dein accountweiter Fortschritt bleibt immer zusätzlich gespeichert!\n\nAb jetzt zählen in diesem Profil nur noch Quests, die du auf diesem Charakter abschließt oder per Rechtsklick abhakst (einzelne Quests lassen sich per Rechtsklick auch zurücksetzen).", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     bProfChar:SetScript("OnLeave", GameTooltip_Hide)
@@ -4008,6 +4011,42 @@ local function buildSettingsWindow()
     charInfoText:SetPoint("TOPLEFT", 12, y - 30)
     charInfoText:SetPoint("RIGHT", -12, 0)
     charInfoText:SetJustifyH("LEFT")
+
+    if StaticPopupDialogs and not StaticPopupDialogs["DINOQF_RESET_CHAR_PROFILE"] then
+        StaticPopupDialogs["DINOQF_RESET_CHAR_PROFILE"] = {
+            text = "Möchtest du alle Quests im eigenen Profil von '%s' auf 0%% zurücksetzen?\n\nDein accountweiter Fortschritt bleibt dabei komplett gespeichert!",
+            button1 = "Ja, auf 0% setzen",
+            button2 = "Abbrechen",
+            OnAccept = function()
+                if ns.ResetCharProfileQuests then
+                    ns.ResetCharProfileQuests(false)
+                end
+            end,
+            timeout = 0,
+            whileDead = true,
+            hideOnEscape = true,
+            preferredIndex = 3,
+        }
+    end
+
+    local bResetChar = makeBtn(settingsFrame, "Char-Profil zurücksetzen", 175, 22)
+    bResetChar:SetPoint("BOTTOMLEFT", 16, 14)
+    bResetChar:SetScript("OnClick", function()
+        local pName = (ns.GetPlayerDisplayName and ns.GetPlayerDisplayName()) or UnitName("player") or "Charakter"
+        if StaticPopup_Show then
+            StaticPopup_Show("DINOQF_RESET_CHAR_PROFILE", pName)
+        elseif ns.ResetCharProfileQuests then
+            ns.ResetCharProfileQuests(false)
+        end
+    end)
+    bResetChar:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Eigenes Charakter-Profil auf 0% zurücksetzen", 1, 0.82, 0)
+        GameTooltip:AddLine("Setzt alle Quests im Einzelprofil dieses Charakters auf 0% zurück, sodass der accountweite Stand hier nicht mitzählt.\n\nDein accountweites Profil bleibt dabei komplett erhalten! Einzelne Quests kannst du im Einzelprofil auch per Rechtsklick zurücksetzen oder abhaken.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    bResetChar:SetScript("OnLeave", GameTooltip_Hide)
+    profileUi.resetBtn = bResetChar
 
     local bSync = makeBtn(settingsFrame, "Quests jetzt neu abgleichen", 190, 22)
     bSync:SetPoint("BOTTOMRIGHT", -16, 14)
