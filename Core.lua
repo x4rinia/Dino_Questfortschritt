@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.16.8"
+ns.VERSION = "1.16.9"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 
@@ -197,7 +197,6 @@ local DEFAULTS = {
         hidePvP              = false, -- PvP- & Schlachtfeld-Quests ausblenden
         hideRaids            = true,  -- Raid- / Schlachtzug-Quests standardmäßig ausblenden
         hideBloodsail        = false, -- Blutsegelbukaniere-Quests ausblenden
-        bothCentaurClans     = false, -- Gelkis & Magram beide zählen (statt automatischer Ruf-Erkennung)
         showQuestDrops       = false, -- Quest-Drops-Button standardmäßig deaktiviert
         hideRepeatable       = true,  -- Endlos wiederholbare Ruf-/Abgabe-Quests & Dailies ausblenden
         hideEvents           = true,  -- Saisonale Feiertags-/Weltevent-Quests ausblenden

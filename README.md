@@ -41,7 +41,7 @@ Dieses Addon benötigt **Questie** (Ordnername: `Questie` / `QuestieDB`).
 - **Dungeon-Quests & Startpunkte:** Eigenes Fenster mit allen Dungeon-Quests (nach Stufe geordnet, sauber vom Open-World-100%-Fortschritt getrennt & live abgeglichen) – ein Klick öffnet die Weltkarte und markiert genau, wo die Quest beginnt.
 - **Koordinaten auf der Karte anzeigen:** Beliebige Koordinaten eingeben (z. B. `45.2, 63.8` oder `Westfall 56.3 47.5`), um eine Blizzard-Kartenmarkierung (oder ein rotes `X`) zu setzen, im Chat zu teilen oder per `Strg + Linksklick` wieder zu entfernen – inklusive 2-Wege-Synchronisation mit manuell gesetzten/gelöschten Kartenpins.
 - **Quest-ID & Taschen-Items prüfen:** Direkte Prüfung beliebiger Quest-IDs beim WoW-Server (ohne Questie) sowie automatischer Check aller Quest-Gegenstände in deinen Taschen – zeigt sofort, welche Items noch gebraucht werden und welche bereits **erledigt (`Kann weg!`)** sind.
-- **Einstellungen & Charakter-Statistik:** Filter für Raids, PvP, Feiertage, Blutsegel, Desolace-Klans sowie Entscheidungs- & Breadcrumb-Pfade, automatischer Fraktionswechsel beim Einloggen, optionale Pro-Charakter-Trennung, 3 wählbare Schriftgrößen (`A-`, `A`, `A+`) und eine übersichtliche Fraktions-/Charakter-Statistik.
+- **Einstellungen & Charakter-Statistik:** Filter für Raids, PvP, Feiertage, Blutsegel sowie Entscheidungs- & Breadcrumb-Pfade, automatischer Fraktionswechsel beim Einloggen, 3 wählbare Schriftgrößen (`A-`, `A`, `A+`) und eine übersichtliche Charakter-Statistik.
 
 ---
 

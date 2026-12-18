@@ -2984,12 +2984,6 @@ local function refreshSettingsWindow()
     end
 
     if charInfoText then
-        local clan = "Beide Klans aktiv"
-        if not db.settings.bothCentaurClans and ns.GetActiveCentaurClan then
-            local cName, isDet = ns.GetActiveCentaurClan(vf)
-            clan = cName .. "klan" .. (isDet and " (per Ruf erkannt)" or " (Standard bis Rufwahl)")
-        end
-
         local list = {}
         -- 1. Allgemeine Fraktions- & Quest-Statistik
         if ns.scannerReady then
@@ -3021,10 +3015,9 @@ local function refreshSettingsWindow()
                 vf == "Horde" and "Horde" or "Allianz",
                 sum.done, sum.total, ns.FormatPercent(sum.done, sum.total),
                 sum.zonesComplete, sum.zonesTotal)
-            list[#list + 1] = string.format("|cffffd100Dungeons:|r |cffffffff%d / %d|r (%s)  ·  |cffffd100Offen:|r %d  ·  |cffffd100Im Questlog:|r %d  ·  |cffffd100Manuell:|r %d",
+            list[#list + 1] = string.format("|cffffd100Dungeons:|r |cffffffff%d / %d|r (%s)  ·  |cffffd100Offen:|r %d  ·  |cffffd100Questlog:|r %d  ·  |cffffd100Manuell:|r %d",
                 dDone, dTotal, ns.FormatPercent(dDone, dTotal), sum.missing, activeLogCount, manualCount)
         end
-        list[#list + 1] = "|cffd4b475Desolace:|r " .. clan
 
         -- 2. Erfasste Charaktere dieser Fraktion
         local charLines = {}
@@ -3904,11 +3897,6 @@ local function buildSettingsWindow()
             key   = "hideBloodsail",
             label = "Blutsegelbukaniere-Quests ausblenden",
             desc  = "Klammert Piraten-Quests der Blutsegelbukaniere aus (da diese feindlichen Ruf bei Beutebucht erfordern).",
-        },
-        {
-            key   = "bothCentaurClans",
-            label = "Gelkis & Magram beide zählen (Desolace)",
-            desc  = "Ist diese Option AUS (Standard), prüft das Addon automatisch deinen Ruf und zählt nur deinen gewählten Klan (Gelkis ODER Magram), sodass die Gegenseite nicht einfließt. Aktiviert zählt beide Klans.",
         },
         {
             key   = "hideEvents",

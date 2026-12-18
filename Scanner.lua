@@ -1895,9 +1895,8 @@ function ns.IsQuestIncludedForFaction(q, faction)
     if s.hideRepeatable and q.isRepeatable then return false end
     if s.hideEvents and q.isEvent then return false end
 
-    -- Desolace: Gelkisklan (92) vs. Magramklan (93)
-    -- Wenn "Gelkis & Magram beide zählen" NICHT aktiv ist, zählt automatisch nur die Seite, bei der du Ruf hast!
-    if q.centaurClan and not s.bothCentaurClans then
+    -- Desolace: Erkennt automatisch deinen Ruf (Gelkisklan 92 vs. Magramklan 93) und zeigt nur die passende Questreihe
+    if q.centaurClan then
         local activeClan = ns.GetActiveCentaurClan and ns.GetActiveCentaurClan(faction) or "Gelkis"
         if q.centaurClan ~= activeClan then
             return false
