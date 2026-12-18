@@ -2,20 +2,21 @@
 -- Oben 1 Fraktionsbalken, 3 Schriftgrößen (A-, A, A+), ausschließlich echte WoW-Textur-Icons (keine Kästchen-Emojis).
 local _, ns = ...
 
-local W, H = 840, 590
+local W, H = 880, 590
 local DROPS_W, DROPS_H   = 620, 470
 local DUNG_W, DUNG_H     = 640, 500
 local REPEAT_W, REPEAT_H = 690, 500
 local BOOKS_W, BOOKS_H   = 680, 500
+local CHARQ_W, CHARQ_H   = 690, 500
 local CHECK_W, CHECK_H   = 560, 485
 local COORDS_W, COORDS_H = 425, 225
 local SET_W, SET_H       = 505, 562
 local BACKDROP = BackdropTemplateMixin and "BackdropTemplate" or nil
 local FONT_SIZES = { [1] = 10, [2] = 12, [3] = 14 }
 
--- Getrennte Fenster: Hauptfenster (Erfolge), Wiederholbare Quests, Bücher, Dungeon-Quests, Quest prüfen, Koordinaten, Quest-Drops (optional per /dqf drops), Einstellungen
-local frame, repeatFrame, booksFrame, dungeonsFrame, checkFrame, coordsFrame, dropsFrame, settingsFrame
-local topBar, topBarText, topSubText, gesamtBtn, openCoordsBtn, openBooksBtn, openRepeatBtn, openDungeonsBtn, openCheckBtn, openSettingsBtn
+-- Getrennte Fenster: Hauptfenster (Erfolge), Wiederholbare Quests, Bücher, Klasse & Berufe, Dungeon-Quests, Quest prüfen, Koordinaten, Quest-Drops (optional per /dqf drops), Einstellungen
+local frame, repeatFrame, booksFrame, charQFrame, dungeonsFrame, checkFrame, coordsFrame, dropsFrame, settingsFrame
+local topBar, topBarText, topSubText, gesamtBtn, openCoordsBtn, openCharQBtn, openBooksBtn, openRepeatBtn, openDungeonsBtn, openCheckBtn, openSettingsBtn
 local fontButtons = {}
 
 -- Hauptfenster-Elemente
@@ -69,6 +70,13 @@ local booksSearchTxt             = ""
 local booksFilterBtns            = {}
 local booksBar, booksBarText, booksCountText
 
+-- Extra-Fenster: Klassen- & Berufs-Quests (Mein Charakter)
+local charQScroll, charQRowsUI   = nil, {}
+local charQRowsData              = {}
+local charQSearchTxt             = ""
+local charQKindBtns, charQFilterBtns = {}, {}
+local charQBar, charQBarText, charQSubText, charQCountText
+
 -- Extra-Fenster: Einstellungen & Quest prüfen (inkl. Taschen-Quest-Items)
 local settingsChecks    = {}
 local factionChoiceBtns = {}
@@ -84,6 +92,7 @@ local DROP_ROW_H, DROP_NUM_ROWS     = 24, 14
 local DUNG_ROW_H, DUNG_NUM_ROWS     = 22, 16
 local REPEAT_ROW_H, REPEAT_NUM_ROWS = 24, 15
 local BOOKS_ROW_H, BOOKS_NUM_ROWS   = 24, 14
+local CHARQ_ROW_H, CHARQ_NUM_ROWS   = 24, 14
 local BAG_ROW_H, BAG_NUM_ROWS       = 24, 9
 
 -- ------------------------------------------------------------------ Basis-Helfer
@@ -228,6 +237,10 @@ local function applyFontSize()
         if r.right then r.right:SetFont(face, math.max(9, sz - 1), flags) end
     end
     for _, r in ipairs(booksRowsUI) do
+        if r.left then r.left:SetFont(face, sz, flags) end
+        if r.right then r.right:SetFont(face, math.max(9, sz - 1), flags) end
+    end
+    for _, r in ipairs(charQRowsUI) do
         if r.left then r.left:SetFont(face, sz, flags) end
         if r.right then r.right:SetFont(face, math.max(9, sz - 1), flags) end
     end
@@ -725,14 +738,22 @@ end
 local function refreshSummaryPage(summary)
     local isHorde = (summary.faction == "Horde")
     local facName = isHorde and "Horde" or "Allianz"
+    local db = DinoQuestfortschrittDB
+    local profileTag = ""
+    if db and db.settings and db.settings.onlyCurrentChar and summary.faction == ns.playerFaction then
+        local pName = UnitName and UnitName("player") or ""
+        if pName ~= "" then
+            profileTag = " · " .. pName
+        end
+    end
 
     sumHeroIcon:SetTexture(ns.TROPHY_ICON)
     if summary.done >= summary.total and summary.total > 0 then
         sumHeroIcon:SetDesaturated(false)
-        sumHeroTitle:SetText(ns.GOLD .. "Meister der Lehren von WoW Forever (" .. facName .. ") - 100%!|r")
+        sumHeroTitle:SetText(ns.GOLD .. "Meister der Lehren von WoW Forever (" .. facName .. profileTag .. ") - 100%!|r")
     else
         sumHeroIcon:SetDesaturated(true)
-        sumHeroTitle:SetText("Quest-Erfolge in WoW Forever (" .. (isHorde and ns.HORDE_HEX or ns.ALLIANCE_HEX) .. facName .. "|r)")
+        sumHeroTitle:SetText("Quest-Erfolge in WoW Forever (" .. (isHorde and ns.HORDE_HEX or ns.ALLIANCE_HEX) .. facName .. "|r" .. profileTag .. ")")
     end
     sumHeroSub:SetText(string.format(
         "|cffffffff%d / %d|r Quests erledigt (%s)  ·  |cff33ff66%d / %d|r Gebiete auf 100%%  ·  Noch |cffffaa44%d|r offen",
@@ -2404,6 +2425,398 @@ local function buildBooksWindow()
     booksFrame:Hide()
 end
 
+-- ------------------------------------------------------------------ Extra-Fenster: Klassen- & Berufs-Quests (Mein Charakter)
+local function getCharQuestRightText(q)
+    if not q then return "" end
+    local zName = q.zoneName or ""
+    local starter = ns.GetQuestStarterText and ns.GetQuestStarterText(q) or ""
+    if starter ~= "" then
+        if zName ~= "" and zName ~= "Spezial" then
+            return zName .. ": " .. starter
+        end
+        return starter
+    end
+    return zName
+end
+
+local function showCharQuestTooltip(owner, q, profsMap)
+    if not q then return end
+    local pf = ns.playerFaction
+    local st = ns.GetQuestStatus and ns.GetQuestStatus(q, pf) or "missing"
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:AddDoubleLine(
+        string.format("[%d] %s", q.level or 0, q.name or "Quest"),
+        "#" .. tostring(q.id or 0),
+        1, 0.82, 0, 0.65, 0.65, 0.65
+    )
+
+    local stTxt, r, g, b = "Fehlt noch", 1, 0.35, 0.35
+    if st == "completed" then stTxt, r, g, b = "Erledigt", 0.25, 1, 0.45
+    elseif st == "manual_completed" then stTxt, r, g, b = "Manuell abgehakt", 0.25, 1, 0.45
+    elseif st == "alt_completed" then stTxt, r, g, b = "Alternativpfad erledigt", 0.25, 1, 0.45
+    elseif st == "active" then stTxt, r, g, b = "Aktiv im Questlog", 1, 0.82, 0
+    end
+    GameTooltip:AddDoubleLine("Status:", stTxt, 0.78, 0.78, 0.78, r, g, b)
+
+    if q.charKind == "class" then
+        local clsTxt = (q.reqClasses and q.reqClasses > 0 and ns.GetClassNamesForMask and ns.GetClassNamesForMask(q.reqClasses))
+            or ns.playerClassName or "Klasse"
+        GameTooltip:AddDoubleLine("Kategorie:", "Klassenquest (" .. clsTxt .. ")", 0.78, 0.78, 0.78, 0.40, 0.82, 1.0)
+    else
+        local pTxt = q.profName or "Beruf"
+        GameTooltip:AddDoubleLine("Kategorie:", "Berufsquest (" .. pTxt .. ")", 0.78, 0.78, 0.78, 0.87, 0.72, 0.53)
+        if type(q.reqSkill) == "table" and q.reqSkill[1] and q.reqSkill[2] and q.reqSkill[2] > 0 then
+            local pInfo = profsMap and profsMap[q.reqSkill[1]]
+            local curRank = (type(pInfo) == "table" and tonumber(pInfo[2])) or 0
+            local needRank = tonumber(q.reqSkill[2]) or 1
+            if curRank >= needRank then
+                GameTooltip:AddDoubleLine("Benötigter Skill:", string.format("%d (Du hast: %d)", needRank, curRank), 0.78, 0.78, 0.78, 0.35, 1, 0.45)
+            else
+                GameTooltip:AddDoubleLine("Benötigter Skill:", string.format("%d (Du hast: %d)", needRank, curRank), 0.78, 0.78, 0.78, 1, 0.60, 0.25)
+            end
+        end
+    end
+
+    GameTooltip:AddDoubleLine("Gebiet:", q.zoneName or "Unbekannt", 0.78, 0.78, 0.78, 1, 1, 1)
+    local starter = ns.GetQuestStarterText and ns.GetQuestStarterText(q) or ""
+    if starter ~= "" then
+        GameTooltip:AddDoubleLine("Questgeber / Start:", starter, 0.78, 0.78, 0.78, 0.9, 0.9, 0.9)
+    end
+
+    if q.objectivesText and q.objectivesText ~= "" then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Aufgabe:", 1, 0.82, 0)
+        GameTooltip:AddLine("  " .. q.objectivesText, 0.9, 0.9, 0.9, true)
+    end
+
+    if type(q.repReward) == "table" and #q.repReward > 0 then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Ruf-Belohnung:", 0.45, 0.88, 1)
+        for i = 1, #q.repReward do
+            local pair = q.repReward[i]
+            if type(pair) == "table" and pair[1] and pair[2] and pair[2] ~= 0 then
+                local fName = ns.GetReputationName and ns.GetReputationName(pair[1]) or ("Fraktion #" .. tostring(pair[1]))
+                local sign = pair[2] > 0 and "+" or ""
+                GameTooltip:AddLine(string.format("  %s%d %s", sign, pair[2], fName), 0.35, 1, 0.55)
+            end
+        end
+    end
+
+    local gold = ns.GetKnownQuestGold and ns.GetKnownQuestGold(q.id) or nil
+    if gold and gold > 0 then
+        GameTooltip:AddDoubleLine("Gold-Belohnung:", ns.FormatMoney(gold), 1, 0.85, 0.2, 1, 1, 1)
+    end
+
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine("Linksklick: Startpunkt auf der Weltkarte zeigen", 0.35, 0.85, 1)
+    GameTooltip:AddLine("Rechtsklick: Quest manuell abhaken", 0.4, 1, 0.6)
+    GameTooltip:AddLine("Strg+Linksklick: Wowhead-Link (Forever) öffnen", 0.75, 0.65, 1)
+    GameTooltip:AddLine("Shift-Klick: Quest in den Chat verlinken", 0.65, 0.75, 0.95)
+    GameTooltip:Show()
+end
+
+local function updateCharQRows()
+    if not charQScroll then return end
+    FauxScrollFrame_Update(charQScroll, #charQRowsData, CHARQ_NUM_ROWS, CHARQ_ROW_H)
+    local offset = FauxScrollFrame_GetOffset(charQScroll)
+
+    for i = 1, CHARQ_NUM_ROWS do
+        local r = charQRowsUI[i]
+        local d = charQRowsData[i + offset]
+        if not d then
+            r:Hide()
+        else
+            r.data = d
+            r:Show()
+            local q = d.quest
+            local isDone = ns.IsStatusDone(d.status)
+            local col = isDone and "|cff80e88f"
+                or (d.status == "active" and "|cffffe066")
+                or "|cffffffff"
+
+            local tag = ""
+            if q.charKind == "class" then
+                local clsLbl = (q.reqClasses and q.reqClasses > 0 and ns.GetClassNamesForMask and ns.GetClassNamesForMask(q.reqClasses))
+                    or ns.playerClassName or "Klasse"
+                tag = " |cff66ccff[" .. clsLbl .. "]|r"
+            elseif q.profName and q.profName ~= "" then
+                tag = " |cffdeb887[" .. q.profName .. "]|r"
+            else
+                tag = " |cffdeb887[Beruf]|r"
+            end
+
+            r.left:SetText(string.format("%s |cff999999[%d]|r %s%s|r%s",
+                statusIcon(d.status), q.level or 0, col, q.name or "Quest", tag))
+            r.right:SetText("|cffbbbbbb" .. (d.rightText or "") .. "|r")
+        end
+    end
+end
+
+local function refreshCharQWindow()
+    if not charQFrame or not charQFrame:IsShown() then return end
+    ns.UpdatePlayerInfo()
+    local pf = ns.playerFaction
+    local pRace = (ns.playerRaceName and ns.playerRaceName ~= "") and ns.playerRaceName or "?"
+    local pClass = (ns.playerClassName and ns.playerClassName ~= "") and ns.playerClassName or "?"
+    local profsTxt = ns.GetPlayerLearnedProfessionsText and ns.GetPlayerLearnedProfessionsText() or "?"
+
+    if charQSubText then
+        charQSubText:SetText(string.format("%s · %s · %s · Berufe: |cffffd100%s|r",
+            ns.GetFactionLabel(pf), pRace, pClass, profsTxt))
+    end
+
+    if not ns.scannerReady then
+        wipe(charQRowsData)
+        if charQBarText then charQBarText:SetText("Datenbank wird geladen...") end
+        if charQCountText then charQCountText:SetText("") end
+        updateCharQRows()
+        return
+    end
+
+    local db = DinoQuestfortschrittDB
+    local kind = (db.ui and db.ui.charQKind) or "all"
+    local flt  = (db.ui and db.ui.charQFilter) or "missing"
+    local qNorm = ns.norm(charQSearchTxt)
+    local comp = ns.GetCompletionTable(pf)
+    local profsMap = ns.GetPlayerProfessionsMap and ns.GetPlayerProfessionsMap() or {}
+
+    for k, b in pairs(charQKindBtns) do
+        if k == kind then b:LockHighlight() else b:UnlockHighlight() end
+    end
+    for k, b in pairs(charQFilterBtns) do
+        if k == flt then b:LockHighlight() else b:UnlockHighlight() end
+    end
+
+    wipe(charQRowsData)
+    local totalAvail, doneAvail, totalClass, totalProf = 0, 0, 0, 0
+
+    for i = 1, #(ns.charQuests or {}) do
+        local q = ns.charQuests[i]
+        if ns.IsCharQuestAvailableForPlayer and ns.IsCharQuestAvailableForPlayer(q, profsMap) then
+            totalAvail = totalAvail + 1
+            if q.charKind == "class" then totalClass = totalClass + 1 else totalProf = totalProf + 1 end
+            local st = ns.GetQuestStatus(q, pf, comp)
+            local isDone = ns.IsStatusDone(st)
+            if isDone then doneAvail = doneAvail + 1 end
+
+            local passKind = (kind == "all") or (q.charKind == kind)
+            local passFlt = (flt == "all") or (flt == "missing" and not isDone) or (flt == "completed" and isDone)
+            if passKind and passFlt then
+                local rTxt = getCharQuestRightText(q)
+                local match = (qNorm == "")
+                    or (q.normName and q.normName:find(qNorm, 1, true))
+                    or (q.normZone and q.normZone:find(qNorm, 1, true))
+                    or (q.profName and ns.norm(q.profName):find(qNorm, 1, true))
+                    or ns.norm(rTxt):find(qNorm, 1, true)
+                    or tostring(q.id) == qNorm
+                if match then
+                    charQRowsData[#charQRowsData + 1] = {
+                        quest     = q,
+                        status    = st,
+                        rightText = rTxt,
+                    }
+                end
+            end
+        end
+    end
+
+    if charQBar then
+        charQBar:SetMinMaxValues(0, math.max(1, totalAvail))
+        charQBar:SetValue(doneAvail)
+        if doneAvail >= totalAvail and totalAvail > 0 then
+            charQBar:SetStatusBarColor(0.18, 0.78, 0.30)
+        elseif pf == "Horde" then
+            charQBar:SetStatusBarColor(0.85, 0.22, 0.20)
+        else
+            charQBar:SetStatusBarColor(0.20, 0.52, 0.92)
+        end
+    end
+    if charQBarText then
+        charQBarText:SetText(string.format("%d / %d Char-Quests erledigt (%s)",
+            doneAvail, totalAvail, ns.FormatPercent(doneAvail, totalAvail)))
+    end
+    if charQCountText then
+        charQCountText:SetText(string.format(
+            "Passend für %s: |cffffffff%d|r angezeigt (Klasse: |cff66ccff%d|r · Berufe: |cffdeb887%d|r · Offen: |cffffaa44%d|r) · Klick: Karte",
+            UnitName("player") or "Char", #charQRowsData, totalClass, totalProf, math.max(0, totalAvail - doneAvail)
+        ))
+    end
+    updateCharQRows()
+end
+
+local function buildCharQWindow()
+    if charQFrame then return end
+
+    charQFrame = CreateFrame("Frame", "DinoQuestfortschrittCharQFrame", UIParent, BACKDROP)
+    charQFrame:SetSize(CHARQ_W, CHARQ_H)
+    charQFrame:SetPoint("CENTER", 30, -15)
+    charQFrame:SetFrameStrata("FULLSCREEN_DIALOG")
+    charQFrame:EnableMouse(true)
+    charQFrame:SetMovable(true)
+    charQFrame:SetClampedToScreen(true)
+    charQFrame:RegisterForDrag("LeftButton")
+    charQFrame:SetScript("OnDragStart", charQFrame.StartMoving)
+    charQFrame:SetScript("OnDragStop", charQFrame.StopMovingOrSizing)
+    charQFrame:SetScript("OnShow", refreshCharQWindow)
+    setDialogBackdrop(charQFrame)
+    tinsert(UISpecialFrames, "DinoQuestfortschrittCharQFrame")
+
+    local closeBtn = CreateFrame("Button", nil, charQFrame, "UIPanelCloseButton")
+    closeBtn:SetPoint("TOPRIGHT", -5, -5)
+
+    local hdr = charQFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    hdr:SetPoint("TOPLEFT", 18, -14)
+    hdr:SetText(ns.ICON_CHARQ .. " Klassen- & Berufs-Quests (Mein Charakter)")
+
+    charQSubText = charQFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    charQSubText:SetPoint("TOPLEFT", 18, -33)
+    charQSubText:SetPoint("RIGHT", -18, 0)
+    charQSubText:SetJustifyH("LEFT")
+
+    local barBg = CreateFrame("Frame", nil, charQFrame, BACKDROP)
+    barBg:SetPoint("TOPLEFT", 16, -49)
+    barBg:SetPoint("TOPRIGHT", -16, -49)
+    barBg:SetHeight(20)
+    setBoxBackdrop(barBg, 0.04, 0.04, 0.06, 0.90, 0.45, 0.45, 0.45)
+
+    charQBar = CreateFrame("StatusBar", nil, barBg)
+    charQBar:SetPoint("TOPLEFT", 3, -3)
+    charQBar:SetPoint("BOTTOMRIGHT", -3, 3)
+    charQBar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+    charQBar:SetMinMaxValues(0, 1)
+    charQBar:SetValue(0)
+    addBarSheen(charQBar)
+
+    charQBarText = charQBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    charQBarText:SetPoint("CENTER")
+
+    local function setCK(k)
+        DinoQuestfortschrittDB.ui.charQKind = k
+        resetScroll(charQScroll)
+        refreshCharQWindow()
+    end
+    local bkAll = makeBtn(charQFrame, "Alle", 48, 20)
+    bkAll:SetPoint("TOPLEFT", 18, -75)
+    bkAll:SetScript("OnClick", function() setCK("all") end)
+
+    local bkCls = makeBtn(charQFrame, "Klasse", 62, 20)
+    bkCls:SetPoint("LEFT", bkAll, "RIGHT", 4, 0)
+    bkCls:SetScript("OnClick", function() setCK("class") end)
+
+    local bkProf = makeBtn(charQFrame, "Berufe", 62, 20)
+    bkProf:SetPoint("LEFT", bkCls, "RIGHT", 4, 0)
+    bkProf:SetScript("OnClick", function() setCK("profession") end)
+
+    charQKindBtns = { all = bkAll, class = bkCls, profession = bkProf }
+
+    local function setCF(f)
+        DinoQuestfortschrittDB.ui.charQFilter = f
+        resetScroll(charQScroll)
+        refreshCharQWindow()
+    end
+    local bfMiss = makeBtn(charQFrame, "Fehlt", 56, 20)
+    bfMiss:SetPoint("LEFT", bkProf, "RIGHT", 12, 0)
+    bfMiss:SetScript("OnClick", function() setCF("missing") end)
+
+    local bfAll = makeBtn(charQFrame, "Alle", 48, 20)
+    bfAll:SetPoint("LEFT", bfMiss, "RIGHT", 4, 0)
+    bfAll:SetScript("OnClick", function() setCF("all") end)
+
+    local bfDone = makeBtn(charQFrame, "Erledigt", 68, 20)
+    bfDone:SetPoint("LEFT", bfAll, "RIGHT", 4, 0)
+    bfDone:SetScript("OnClick", function() setCF("completed") end)
+
+    charQFilterBtns = { missing = bfMiss, all = bfAll, completed = bfDone }
+
+    local sb = makeSearchBox(charQFrame, "DinoQFCharQSearch", 205, "Quest, Beruf, Gebiet...", function(txt)
+        charQSearchTxt = txt
+        resetScroll(charQScroll)
+        refreshCharQWindow()
+    end)
+    sb:SetPoint("TOPRIGHT", -18, -75)
+
+    local colL = charQFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    colL:SetPoint("TOPLEFT", 24, -101)
+    colL:SetText("Quest (Klasse / Beruf)")
+
+    local colR = charQFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    colR:SetPoint("TOPRIGHT", -38, -101)
+    colR:SetText("Gebiet & Questgeber")
+
+    local box = CreateFrame("Frame", nil, charQFrame, BACKDROP)
+    box:SetPoint("TOPLEFT", 16, -115)
+    box:SetPoint("BOTTOMRIGHT", -16, 34)
+    setBoxBackdrop(box, 0.04, 0.04, 0.06, 0.88, 0.42, 0.42, 0.42)
+
+    charQScroll = CreateFrame("ScrollFrame", "DinoQFCharQScroll", box, "FauxScrollFrameTemplate")
+    charQScroll:SetPoint("TOPLEFT", 4, -4)
+    charQScroll:SetPoint("BOTTOMRIGHT", -24, 4)
+    charQScroll:SetScript("OnVerticalScroll", function(self, offset)
+        FauxScrollFrame_OnVerticalScroll(self, offset, CHARQ_ROW_H, updateCharQRows)
+    end)
+
+    for i = 1, CHARQ_NUM_ROWS do
+        local r = CreateFrame("Button", nil, box)
+        r:SetHeight(CHARQ_ROW_H)
+        r:SetPoint("TOPLEFT", 6, -4 - (i - 1) * CHARQ_ROW_H)
+        r:SetPoint("TOPRIGHT", -26, -4 - (i - 1) * CHARQ_ROW_H)
+        r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+
+        local hl = r:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints()
+        hl:SetColorTexture(1, 0.85, 0.3, 0.14)
+
+        if i % 2 == 0 then
+            local alt = r:CreateTexture(nil, "BACKGROUND")
+            alt:SetAllPoints()
+            alt:SetColorTexture(1, 1, 1, 0.025)
+        end
+
+        r.right = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        r.right:SetPoint("RIGHT", -4, 0)
+        r.right:SetWidth(215)
+        r.right:SetJustifyH("RIGHT")
+        if r.right.SetWordWrap then r.right:SetWordWrap(false) end
+
+        r.left = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        r.left:SetPoint("LEFT", 4, 0)
+        r.left:SetPoint("RIGHT", r.right, "LEFT", -8, 0)
+        r.left:SetJustifyH("LEFT")
+        if r.left.SetWordWrap then r.left:SetWordWrap(false) end
+
+        r:SetScript("OnClick", function(self, btn)
+            if not self.data or not self.data.quest then return end
+            local q = self.data.quest
+            local pf = ns.playerFaction
+            if IsModifiedClick("CHATLINK") then
+                ns.TryInsertQuestLink(q.id, q.name, q.level)
+            elseif IsControlKeyDown() then
+                showWowheadCopyPopup(q)
+            elseif btn == "RightButton" then
+                ns.ToggleManualQuestDone(q.id, pf, q.name)
+            else
+                ns.ShowQuestStartOnMap(q, pf, false)
+            end
+        end)
+        r:SetScript("OnEnter", function(self)
+            if self.data and self.data.quest then
+                showCharQuestTooltip(self, self.data.quest, ns.GetPlayerProfessionsMap and ns.GetPlayerProfessionsMap() or {})
+            end
+        end)
+        r:SetScript("OnLeave", GameTooltip_Hide)
+
+        charQRowsUI[i] = r
+    end
+
+    charQCountText = charQFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    charQCountText:SetPoint("BOTTOMLEFT", 18, 12)
+    charQCountText:SetPoint("RIGHT", -18, 0)
+    charQCountText:SetJustifyH("LEFT")
+
+    applyFontSize()
+    charQFrame:Hide()
+end
+
 local function buildDropsWindow()
     if dropsFrame then return end
 
@@ -2586,16 +2999,16 @@ local function refreshSettingsWindow()
                     end
                 end
             end
-            local manualCount = 0
-            local fStore = db.factions and db.factions[vf]
-            for _, v in pairs((fStore and fStore.manualCompleted) or {}) do
-                if v then manualCount = manualCount + 1 end
-            end
+            local manualCount = ns.GetActiveManualCount and ns.GetActiveManualCount(vf) or 0
             local activeLogCount = 0
             for _, v in pairs(ns.activeQuestLog or {}) do
                 if v then activeLogCount = activeLogCount + 1 end
             end
 
+            local profModeTxt = (db.settings.onlyCurrentChar and vf == ns.playerFaction)
+                and string.format("|cff33ff66Eigenes Profil (%s)|r", UnitName("player") or "Char")
+                or string.format("|cff66ccffFraktions-Sammlung (%s)|r", vf == "Horde" and "Horde" or "Allianz")
+            list[#list + 1] = "|cffffd100Aktives Profil:|r " .. profModeTxt
             list[#list + 1] = string.format("|cffffd100Gesamt (%s):|r  |cffffffff%d / %d|r Quests (%s)  ·  |cff33ff66%d / %d|r Gebiete auf 100%%",
                 vf == "Horde" and "Horde" or "Allianz",
                 sum.done, sum.total, ns.FormatPercent(sum.done, sum.total),
@@ -3492,8 +3905,8 @@ local function buildSettingsWindow()
         },
         {
             key   = "onlyCurrentChar",
-            label = "Pro Charakter getrennt zählen (statt Fraktions-Sammlung)",
-            desc  = "Aktiviert: Jeder Charakter hat seinen eigenen separaten Quest-Fortschritt und eigene manuelle Häkchen.\n\nDeaktiviert (Standard): Alle Allianz-Charaktere zählen gemeinsam für Allianz, alle Horde-Charaktere gemeinsam für Horde.",
+            label = "Eigenes Charakter-Profil verwenden (nur dieser Charakter)",
+            desc  = "Aktiviert (Standard): Jeder Charakter nutzt sein eigenes gespeichertes Profil (eigener Quest-Fortschritt, eigene manuelle Häkchen & eigene Einstellungen pro Charakter).\n\nDeaktiviert: Alle Charaktere derselben Fraktion zählen gemeinsam in eine Fraktions-Sammlung.",
         },
         {
             key   = "minimapShow",
@@ -3626,6 +4039,7 @@ function ns.RefreshUI()
 
     refreshRepeatWindow()
     refreshBooksWindow()
+    refreshCharQWindow()
     refreshDungeonsWindow()
     refreshCheckWindow()
     refreshDropsWindow()
@@ -4189,13 +4603,13 @@ local function buildMainWindow()
     rightPanels.summary = buildSummaryPanel(rightHost)
     rightPanels.zone    = buildZonePanel(rightHost)
 
-    -- Fußleiste unten mit 6 Extra-Fenster-Buttons (Koordinaten, Bücher, Wiederholbare, Dungeon-Quests, Quest prüfen & Einstellungen)
-    openSettingsBtn = makeBtn(frame, ns.ICON_GEAR .. " Einstellungen", 122, 22)
+    -- Fußleiste unten mit 7 Extra-Fenster-Buttons (Koordinaten, Klasse & Berufe, Bücher, Wiederholbare, Dungeon-Quests, Quest prüfen & Einstellungen)
+    openSettingsBtn = makeBtn(frame, ns.ICON_GEAR .. " Einstellungen", 116, 22)
     openSettingsBtn:SetPoint("BOTTOMRIGHT", -16, 14)
     openSettingsBtn:SetScript("OnClick", function() ns.ToggleSettingsWindow() end)
 
-    openCheckBtn = makeBtn(frame, ns.CHECK_SMALL .. " Quest prüfen", 110, 22)
-    openCheckBtn:SetPoint("RIGHT", openSettingsBtn, "LEFT", -6, 0)
+    openCheckBtn = makeBtn(frame, ns.CHECK_SMALL .. " Quest prüfen", 106, 22)
+    openCheckBtn:SetPoint("RIGHT", openSettingsBtn, "LEFT", -5, 0)
     openCheckBtn:SetScript("OnClick", function() ns.ToggleCheckWindow() end)
     openCheckBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -4205,8 +4619,8 @@ local function buildMainWindow()
     end)
     openCheckBtn:SetScript("OnLeave", GameTooltip_Hide)
 
-    openDungeonsBtn = makeBtn(frame, ns.ICON_DUNGEON .. " Dungeon-Quests", 132, 22)
-    openDungeonsBtn:SetPoint("RIGHT", openCheckBtn, "LEFT", -6, 0)
+    openDungeonsBtn = makeBtn(frame, ns.ICON_DUNGEON .. " Dungeon-Quests", 126, 22)
+    openDungeonsBtn:SetPoint("RIGHT", openCheckBtn, "LEFT", -5, 0)
     openDungeonsBtn:SetScript("OnClick", function() ns.ToggleDungeonsWindow() end)
     openDungeonsBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -4216,8 +4630,8 @@ local function buildMainWindow()
     end)
     openDungeonsBtn:SetScript("OnLeave", GameTooltip_Hide)
 
-    openRepeatBtn = makeBtn(frame, ns.ICON_REPEAT .. " Wiederholbare", 128, 22)
-    openRepeatBtn:SetPoint("RIGHT", openDungeonsBtn, "LEFT", -6, 0)
+    openRepeatBtn = makeBtn(frame, ns.ICON_REPEAT .. " Wiederholbare", 122, 22)
+    openRepeatBtn:SetPoint("RIGHT", openDungeonsBtn, "LEFT", -5, 0)
     openRepeatBtn:SetScript("OnClick", function() ns.ToggleRepeatWindow() end)
     openRepeatBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -4227,8 +4641,8 @@ local function buildMainWindow()
     end)
     openRepeatBtn:SetScript("OnLeave", GameTooltip_Hide)
 
-    openBooksBtn = makeBtn(frame, ns.ICON_BOOK .. " Bücher", 88, 22)
-    openBooksBtn:SetPoint("RIGHT", openRepeatBtn, "LEFT", -6, 0)
+    openBooksBtn = makeBtn(frame, ns.ICON_BOOK .. " Bücher", 80, 22)
+    openBooksBtn:SetPoint("RIGHT", openRepeatBtn, "LEFT", -5, 0)
     openBooksBtn:SetScript("OnClick", function() ns.ToggleBooksWindow() end)
     openBooksBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -4238,8 +4652,19 @@ local function buildMainWindow()
     end)
     openBooksBtn:SetScript("OnLeave", GameTooltip_Hide)
 
-    openCoordsBtn = makeBtn(frame, ns.ICON_MAP .. " Koordinaten", 110, 22)
-    openCoordsBtn:SetPoint("RIGHT", openBooksBtn, "LEFT", -6, 0)
+    openCharQBtn = makeBtn(frame, ns.ICON_CHARQ .. " Klasse & Berufe", 128, 22)
+    openCharQBtn:SetPoint("RIGHT", openBooksBtn, "LEFT", -5, 0)
+    openCharQBtn:SetScript("OnClick", function() ns.ToggleCharQuestsWindow() end)
+    openCharQBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Klassen- & Berufs-Quests (Mein Charakter)", 1, 0.82, 0)
+        GameTooltip:AddLine("Zeigt automatisch genau die Klassen- & Berufs-Quests an, die zu deiner Fraktion, deinem Volk (z. B. Himmelsgeborene), deiner Klasse und deinen gelernten Berufen passen.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    openCharQBtn:SetScript("OnLeave", GameTooltip_Hide)
+
+    openCoordsBtn = makeBtn(frame, ns.ICON_MAP .. " Koordinaten", 106, 22)
+    openCoordsBtn:SetPoint("RIGHT", openCharQBtn, "LEFT", -5, 0)
     openCoordsBtn:SetScript("OnClick", function() ns.ToggleCoordsWindow() end)
     openCoordsBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -4258,6 +4683,7 @@ function ns.IsUIShown()
     return (frame and frame:IsShown())
         or (repeatFrame and repeatFrame:IsShown())
         or (booksFrame and booksFrame:IsShown())
+        or (charQFrame and charQFrame:IsShown())
         or (dungeonsFrame and dungeonsFrame:IsShown())
         or (checkFrame and checkFrame:IsShown())
         or (coordsFrame and coordsFrame:IsShown())
@@ -4317,6 +4743,30 @@ function ns.OpenCurrentZone()
         DinoQuestfortschrittDB.ui.page = "zone"
         frame:Show()
         ns.RefreshUI()
+    end
+end
+
+function ns.ToggleCharQuestsWindow()
+    if not DinoQuestfortschrittDB then return end
+    if not charQFrame then buildCharQWindow() end
+    if charQFrame:IsShown() then
+        charQFrame:Hide()
+    else
+        charQFrame:Show()
+        refreshCharQWindow()
+    end
+end
+
+function ns.ShowCharQuestsWindow()
+    if not DinoQuestfortschrittDB then return end
+    if not charQFrame then buildCharQWindow() end
+    charQFrame:Show()
+    refreshCharQWindow()
+end
+
+function ns.RefreshCharQuestsWindow()
+    if charQFrame and charQFrame:IsShown() then
+        refreshCharQWindow()
     end
 end
 
@@ -4451,6 +4901,9 @@ function ns.ToggleUI(target)
     elseif target == "books" then
         ns.ShowBooksWindow()
         return
+    elseif target == "charquests" then
+        ns.ShowCharQuestsWindow()
+        return
     elseif target == "dungeons" then
         ns.ShowDungeonsWindow()
         return
@@ -4486,6 +4939,9 @@ function ns.ShowUI(target)
         return
     elseif target == "books" then
         ns.ShowBooksWindow()
+        return
+    elseif target == "charquests" then
+        ns.ShowCharQuestsWindow()
         return
     elseif target == "dungeons" then
         ns.ShowDungeonsWindow()

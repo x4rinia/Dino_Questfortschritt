@@ -450,6 +450,8 @@ SlashCmdList["DINOQUESTFORTSCHRITT"] = function(msg)
         ns.ShowUI("repeat")
     elseif cmd == "books" or cmd == "buch" or cmd == "buecher" or cmd == "bucher" or cmd == "bibliothek" or cmd == "bucherei" or cmd == "buecherei" then
         ns.ShowUI("books")
+    elseif cmd == "berufe" or cmd == "beruf" or cmd == "klasse" or cmd == "klassen" or cmd == "char" or cmd == "prof" then
+        ns.ShowUI("charquests")
     elseif cmd == "drops" or cmd == "drop" then
         if DinoQuestfortschrittDB then DinoQuestfortschrittDB.settings.showQuestDrops = true end
         ns.ShowUI("drops")

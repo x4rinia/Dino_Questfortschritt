@@ -16,9 +16,11 @@ ns.repeatables     = {} -- Liste aller wiederholbaren Quests (Dailies, Ruf-Abgab
 ns.repeatablesById = {} -- [questId] = RepeatableRecord
 ns.books           = {} -- Liste aller Bücherei-Quests (Unterstadt / Sturmwind Bibliothek)
 ns.booksById       = {} -- [questId] = BookRecord
+ns.charQuests      = {} -- Liste aller Klassen- & Berufs-Quests (eigenes Extra-Fenster)
+ns.charQuestsById  = {} -- [questId] = CharQuestRecord
 ns.itemToQuests    = {} -- [itemId] = { qid1, qid2, ... } (für Taschen-Quest-Item-Prüfung)
 
-local QuestieDB, ZoneDB, DropDB, QuestieCorrections, QuestieQuestBlacklist, QuestieEvent, QuestiePlayer, l10n
+local QuestieDB, ZoneDB, DropDB, QuestieCorrections, QuestieQuestBlacklist, QuestieEvent, QuestiePlayer, QuestieProfessions, l10n
 
 local function safeImport(name)
     if not QuestieLoader or type(QuestieLoader.ImportModule) ~= "function" then return nil end
@@ -64,6 +66,34 @@ local CLASS_SORT_IDS = {
     [-395] = true, -- Mönch
 }
 
+local CLASS_SORT_TO_MASK = {
+    [-81]  = 1,    -- Krieger
+    [-141] = 2,    -- Paladin
+    [-261] = 4,    -- Jäger
+    [-162] = 8,    -- Schurke
+    [-262] = 16,   -- Priester
+    [-372] = 32,   -- Todesritter
+    [-82]  = 64,   -- Schamane
+    [-161] = 128,  -- Magier
+    [-61]  = 256,  -- Hexenmeister
+    [-395] = 512,  -- Mönch
+    [-263] = 1024, -- Druide
+}
+
+local CLASS_MASK_NAMES_DE = {
+    { 1,    "Krieger" },
+    { 2,    "Paladin" },
+    { 4,    "Jäger" },
+    { 8,    "Schurke" },
+    { 16,   "Priester" },
+    { 32,   "Todesritter" },
+    { 64,   "Schamane" },
+    { 128,  "Magier" },
+    { 256,  "Hexenmeister" },
+    { 512,  "Mönch" },
+    { 1024, "Druide" },
+}
+
 -- Berufe-, Handwerks- & Camping-Kategorien (inkl. Startgebiets-Berufequests): Werden zu 100% ausgeklammert!
 local PROFESSION_SORT_IDS = {
     [-24]   = true, -- Kräuterkunde
@@ -82,6 +112,42 @@ local PROFESSION_SORT_IDS = {
     [-501]  = true, -- Bergbau
     [-502]  = true, -- Verzauberkunst
     [-666]  = true, -- Camping (Forever)
+}
+
+local PROF_SORT_TO_SKILL_ID = {
+    [-24]  = 182,
+    [-101] = 356,
+    [-121] = 164,
+    [-181] = 171,
+    [-182] = 165,
+    [-201] = 202,
+    [-264] = 197,
+    [-304] = 185,
+    [-324] = 129,
+    [-371] = 773,
+    [-373] = 755,
+    [-377] = 794,
+    [-500] = 393,
+    [-501] = 186,
+    [-502] = 333,
+}
+
+local PROF_SKILL_NAMES_DE = {
+    [129] = "Erste Hilfe",
+    [164] = "Schmiedekunst",
+    [165] = "Lederverarbeitung",
+    [171] = "Alchemie",
+    [182] = "Kräuterkunde",
+    [185] = "Kochkunst",
+    [186] = "Bergbau",
+    [197] = "Schneiderei",
+    [202] = "Ingenieurskunst",
+    [333] = "Verzauberkunst",
+    [356] = "Angeln",
+    [393] = "Kürschnerei",
+    [755] = "Juwelenschleifen",
+    [773] = "Inschriftenkunde",
+    [794] = "Archäologie",
 }
 
 -- Nicht-Forever-Saison-Kategorien & reine Material-/Ruf-Abgabekategorien: Werden ausgeklammert!
@@ -1067,6 +1133,7 @@ function ns.StartScanner()
     QuestieQuestBlacklist = safeImport("QuestieQuestBlacklist")
     QuestieEvent          = safeImport("QuestieEvent")
     QuestiePlayer         = safeImport("QuestiePlayer")
+    QuestieProfessions    = safeImport("QuestieProfessions")
     l10n                  = safeImport("l10n")
 
     if not QuestieDB or not QuestieDB.QueryQuestSingle then
@@ -1106,6 +1173,8 @@ function ns.StartScanner()
     wipe(ns.repeatablesById)
     wipe(ns.books)
     wipe(ns.booksById)
+    wipe(ns.charQuests)
+    wipe(ns.charQuestsById)
     wipe(ns.itemToQuests)
     wipe(itemDungeonCache)
 
@@ -1261,9 +1330,9 @@ function ns.StartScanner()
                         end
                     end
 
-                    -- 3. Normale Quests für den 100%-Questfortschritt (ohne Wiederholbare, Handwerksverfügungen & Bücherei-Quests)
+                    -- 3. Normale Quests für den 100%-Questfortschritt & separat Klassen-/Berufsquests
                     if (not isLibraryBook) and (not isWrit) and (not isBlTurn) and (not isDonName) and ((not isRepeat) or ONE_TIME_REPEATABLE_WHITELIST[qid]) then
-                        if not NON_FOREVER_SORT_IDS[zoneOrSort] and not CLASS_SORT_IDS[zoneOrSort] and not PROFESSION_SORT_IDS[zoneOrSort] then
+                        if not NON_FOREVER_SORT_IDS[zoneOrSort] then
                             local tagId, tagName
                             if QuestieDB.GetQuestTagInfo then
                                 local ok, tid, tname = pcall(QuestieDB.GetQuestTagInfo, qid)
@@ -1274,8 +1343,8 @@ function ns.StartScanner()
                             if qid == 3861 and zoneId < 0 then zoneId = 40 end  -- CLUCK! -> Westfall
                             if qid == 97583 and zoneId < 0 then zoneId = 85 end -- WRIGGLE. -> Tirisfal
 
-                            -- Klassenquests & Handwerks-/Berufsquests (auch im Startgebiet!) vollständig ausklammern
-                            if (not isExcludedClassOrProfessionQuest(qid, reqClasses, zoneOrSort, zoneId, tagId, QueryQuest)) and not NON_FOREVER_SORT_IDS[zoneId] then
+                            if not NON_FOREVER_SORT_IDS[zoneId] then
+                                if not isExcludedClassOrProfessionQuest(qid, reqClasses, zoneOrSort, zoneId, tagId, QueryQuest) then
                                 local reqLevel    = QueryQuest(qid, "requiredLevel") or 0
                                 local qLevel      = QueryQuest(qid, "questLevel") or reqLevel or 0
                                 local reqRaces    = QueryQuest(qid, "requiredRaces") or 0
@@ -1453,6 +1522,73 @@ function ns.StartScanner()
                                             end
                                         end
                                     end
+                                end
+                                else
+                                    -- 4. Klassen- & Berufsquests separat für das eigene "Klasse & Berufe"-Fenster sammeln
+                                    local reqSkill    = QueryQuest(qid, "requiredSkill")
+                                    local reqSpec     = QueryQuest(qid, "requiredSpecialization")
+                                    local reqRanks    = QueryQuest(qid, "requiredRanks")
+                                    local isClassQ    = CLASS_SORT_IDS[zoneOrSort] or (tagId == 21) or (reqClasses > 0 and reqClasses ~= 1503 and reqClasses ~= 2047 and reqClasses ~= 1247)
+                                    local charKind    = isClassQ and "class" or "profession"
+                                    local effClsMask  = (reqClasses > 0 and reqClasses ~= 1503 and reqClasses ~= 2047 and reqClasses ~= 1247) and reqClasses or (CLASS_SORT_TO_MASK[zoneOrSort] or 0)
+
+                                    local profSkillId = (type(reqSkill) == "table" and reqSkill[1] and reqSkill[1] > 0) and reqSkill[1]
+                                        or (type(reqRanks) == "table" and type(reqRanks[1]) == "table" and reqRanks[1][1] and reqRanks[1][1] > 0 and reqRanks[1][1])
+                                        or PROF_SORT_TO_SKILL_ID[zoneOrSort]
+                                        or PROF_SORT_TO_SKILL_ID[zoneId]
+                                        or ((zoneOrSort == -666 and (ns.norm(name):find("cooking", 1, true) or ns.norm(name):find("kochkunst", 1, true))) and 185 or nil)
+                                    local profName    = (profSkillId and PROF_SKILL_NAMES_DE[profSkillId]) or (zoneOrSort == -666 and "Camping" or nil)
+
+                                    local dispZoneId  = (zoneId and zoneId > 0) and zoneId or resolveQuestZoneId(qid, 0, startedBy, finishedBy)
+                                    local reqLevel    = QueryQuest(qid, "requiredLevel") or 0
+                                    local qLevel      = QueryQuest(qid, "questLevel") or reqLevel or 0
+                                    local reqRaces    = QueryQuest(qid, "requiredRaces") or 0
+                                    local exclusiveTo = QueryQuest(qid, "exclusiveTo")
+                                    local nextInChain = QueryQuest(qid, "nextQuestInChain")
+                                    local preSingle   = QueryQuest(qid, "preQuestSingle")
+                                    local preGroup    = QueryQuest(qid, "preQuestGroup")
+                                    local repReward   = QueryQuest(qid, "reputationReward")
+                                    local objText     = QueryQuest(qid, "objectivesText")
+                                    local faction     = classifyQuestFaction(reqRaces, startedBy, finishedBy, dispZoneId)
+                                    local zMeta       = resolveZoneMeta(dispZoneId)
+                                    local starterNpcId   = (type(startedBy) == "table" and type(startedBy[1]) == "table" and startedBy[1][1]) or nil
+                                    local starterObjId   = (type(startedBy) == "table" and type(startedBy[2]) == "table" and startedBy[2][1]) or nil
+                                    local starterItemIds = (type(startedBy) == "table" and type(startedBy[3]) == "table" and #startedBy[3] > 0) and startedBy[3] or nil
+
+                                    local cRec = {
+                                        id             = qid,
+                                        name           = name,
+                                        normName       = ns.norm(name),
+                                        level          = qLevel > 0 and qLevel or reqLevel,
+                                        reqLevel       = reqLevel,
+                                        reqRaces       = reqRaces,
+                                        reqClasses     = effClsMask,
+                                        faction        = faction,
+                                        zoneId         = dispZoneId,
+                                        zoneName       = zMeta.name,
+                                        normZone       = ns.norm(zMeta.name),
+                                        catId          = zMeta.catId,
+                                        catName        = zMeta.catName,
+                                        charKind       = charKind,
+                                        profSkillId    = profSkillId,
+                                        profName       = profName,
+                                        reqSkill       = reqSkill,
+                                        reqSpec        = reqSpec,
+                                        reqRanks       = reqRanks,
+                                        repReward      = (type(repReward) == "table" and #repReward > 0) and repReward or nil,
+                                        objectivesText = (type(objText) == "table" and objText[1]) or nil,
+                                        startedBy      = startedBy,
+                                        finishedBy     = finishedBy,
+                                        starterNpcId   = starterNpcId,
+                                        starterObjId   = starterObjId,
+                                        starterItemId  = starterItemIds and starterItemIds[1] or nil,
+                                        exclusiveTo    = exclusiveTo,
+                                        nextInChain    = (nextInChain and nextInChain > 0) and nextInChain or nil,
+                                        preSingle      = preSingle,
+                                        preGroup       = preGroup,
+                                    }
+                                    ns.charQuests[#ns.charQuests + 1] = cRec
+                                    ns.charQuestsById[qid] = cRec
                                 end
                             end
                         end
@@ -1703,6 +1839,12 @@ function ns.FinalizeScan()
         if am ~= bm then return am < bm end
         if (a.level or 0) ~= (b.level or 0) then return (a.level or 0) < (b.level or 0) end
         return a.name < b.name
+    end)
+
+    table.sort(ns.charQuests, function(a, b)
+        if (a.level or 0) ~= (b.level or 0) then return (a.level or 0) < (b.level or 0) end
+        if a.name ~= b.name then return a.name < b.name end
+        return a.id < b.id
     end)
 
     ns.scannerReady = true
@@ -2128,6 +2270,105 @@ function ns.GetBookLocationText(q, faction)
     end
     local vf = faction or (ns.GetViewFaction and ns.GetViewFaction()) or "Alliance"
     return "Bücherei (" .. (vf == "Horde" and "Unterstadt" or "Sturmwind") .. ")"
+end
+
+-- ------------------------------------------------------------------ Charakter-Berufe & Klassen-/Berufsquest-Filter
+local profsCache = nil
+
+function ns.InvalidateProfessionCache()
+    profsCache = nil
+end
+
+function ns.GetClassNamesForMask(mask)
+    if not mask or mask <= 0 then return nil end
+    local out = {}
+    for i = 1, #CLASS_MASK_NAMES_DE do
+        local entry = CLASS_MASK_NAMES_DE[i]
+        if ns.HasBit(mask, entry[1]) then
+            out[#out + 1] = entry[2]
+        end
+    end
+    if #out == 0 then return nil end
+    return table.concat(out, ", ")
+end
+
+function ns.GetPlayerProfessionsMap()
+    if profsCache then return profsCache end
+    local map = {}
+    local qp = QuestieProfessions or safeImport("QuestieProfessions")
+    if qp and type(qp.GetPlayerProfessions) == "function" then
+        local ok, tbl = pcall(qp.GetPlayerProfessions, qp)
+        if (not ok or type(tbl) ~= "table" or next(tbl) == nil) and type(qp.Update) == "function" then
+            pcall(qp.Update, qp)
+            ok, tbl = pcall(qp.GetPlayerProfessions, qp)
+        end
+        if ok and type(tbl) == "table" then
+            for pid, info in pairs(tbl) do
+                if type(pid) == "number" and type(info) == "table" then
+                    map[pid] = info
+                end
+            end
+        end
+    end
+    profsCache = map
+    return map
+end
+
+function ns.GetPlayerLearnedProfessionsText()
+    local profsMap = ns.GetPlayerProfessionsMap()
+    local names = {}
+    for pid, info in pairs(profsMap) do
+        local n = PROF_SKILL_NAMES_DE[pid] or (type(info) == "table" and info[1]) or nil
+        if n and n ~= "" then
+            names[#names + 1] = n
+        end
+    end
+    table.sort(names)
+    if #names == 0 then
+        return "Keine Berufe erkannt"
+    end
+    return table.concat(names, ", ")
+end
+
+function ns.IsCharQuestAvailableForPlayer(q, profsMap)
+    if not q then return false end
+    local pf = ns.playerFaction
+    if q.faction ~= "Both" and q.faction ~= pf then
+        return false
+    end
+    if q.reqRaces and q.reqRaces > 0 and (ns.playerRaceMask or 0) > 0 then
+        if not ns.HasBit(q.reqRaces, ns.playerRaceMask) then
+            return false
+        end
+    end
+    if q.reqClasses and q.reqClasses > 0 and (ns.playerClassMask or 0) > 0 then
+        if not ns.HasBit(q.reqClasses, ns.playerClassMask) then
+            return false
+        end
+    end
+    if q.charKind == "profession" then
+        profsMap = profsMap or ns.GetPlayerProfessionsMap()
+        local needSkill = (type(q.reqSkill) == "table" and q.reqSkill[1]) or q.profSkillId
+        if needSkill and needSkill > 0 then
+            if not profsMap[needSkill] then
+                return false
+            end
+        end
+        local qp = QuestieProfessions or safeImport("QuestieProfessions")
+        if q.reqSpec and qp and type(qp.HasSpecialization) == "function" then
+            local ok, hasSpec = pcall(qp.HasSpecialization, q.reqSpec)
+            if ok and hasSpec == false then
+                return false
+            end
+        end
+        if q.reqRanks and qp and type(qp.HasProfessionAndRankLevel) == "function" then
+            local ok, hasProf = pcall(qp.HasProfessionAndRankLevel, qp, q.reqRanks)
+            if ok and hasProf == false then
+                return false
+            end
+        end
+    end
+    return true
 end
 
 -- Liefert { uiMapId, areaId, zoneName, x, y, inDungeon, giverName, kind, summaryText } für den Queststart
