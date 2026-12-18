@@ -8,7 +8,7 @@ local DUNG_W, DUNG_H     = 640, 500
 local REPEAT_W, REPEAT_H = 690, 500
 local CHECK_W, CHECK_H   = 560, 485
 local COORDS_W, COORDS_H = 425, 225
-local SET_W, SET_H       = 520, 545
+local SET_W, SET_H       = 580, 620
 local BACKDROP = BackdropTemplateMixin and "BackdropTemplate" or nil
 local FONT_SIZES = { [1] = 10, [2] = 12, [3] = 14 }
 
@@ -236,6 +236,13 @@ local function applyFontSize()
     for _, r in ipairs(bagRowsUI) do
         if r.left then r.left:SetFont(face, sz, flags) end
         if r.right then r.right:SetFont(face, math.max(9, sz - 1), flags) end
+    end
+
+    if charInfoText then
+        charInfoText:SetFont(face, math.max(12, sz), flags)
+    end
+    if profileUi.statHdr then
+        profileUi.statHdr:SetFont(face, math.max(14, sz + 1), flags)
     end
 
     for k, btn in pairs(fontButtons) do
@@ -3023,11 +3030,12 @@ local function refreshSettingsWindow()
         local charLines = {}
         for cKey, cRec in pairs(db.chars or {}) do
             if cRec.faction == vf then
+                local srcComp = (cKey == ns.playerKey and DinoQuestfortschrittCharDB and DinoQuestfortschrittCharDB.completed) or cRec.completed or {}
                 local n = 0
-                for _, v in pairs(cRec.completed or {}) do if v then n = n + 1 end end
+                for _, v in pairs(srcComp) do if v then n = n + 1 end end
                 local rcLabel = ((cRec.race and cRec.race ~= "") and (cRec.race .. " ") or "") .. (cRec.class or "")
                 local isCur = (cKey == ns.playerKey) and " |cff33ff66(aktiv)|r" or ""
-                charLines[#charLines + 1] = string.format("- %s%s (Stufe %d %s): |cffffffff%d|r Quests",
+                charLines[#charLines + 1] = string.format("- %s%s (Stufe %d %s): |cffffffff%d|r Quests (gesamt)",
                     cRec.name or "?", isCur, cRec.level or 1, rcLabel, n)
             end
         end
@@ -3959,25 +3967,27 @@ local function buildSettingsWindow()
         y = y - 24
     end
 
-    local div1 = box:CreateTexture(nil, "ARTWORK")
-    div1:SetPoint("TOPLEFT", 10, y - 4)
-    div1:SetPoint("TOPRIGHT", -10, y - 4)
-    div1:SetHeight(1)
-    div1:SetColorTexture(1, 0.82, 0, 0.22)
+    local statBox = CreateFrame("Frame", nil, box, BACKDROP)
+    statBox:SetPoint("TOPLEFT", 10, y - 6)
+    statBox:SetPoint("BOTTOMRIGHT", -10, 10)
+    setBoxBackdrop(statBox, 0.03, 0.04, 0.06, 0.88, 0.45, 0.45, 0.45)
 
-    local cHdr = box:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    cHdr:SetPoint("TOPLEFT", 12, y - 12)
+    local cHdr = statBox:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    cHdr:SetPoint("TOPLEFT", 12, -10)
     cHdr:SetText("Charakter- & Quest-Statistik:")
+    profileUi.statHdr = cHdr
 
-    charInfoText = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    charInfoText:SetPoint("TOPLEFT", 12, y - 30)
-    charInfoText:SetPoint("RIGHT", -12, 0)
+    charInfoText = statBox:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    charInfoText:SetPoint("TOPLEFT", 12, -34)
+    charInfoText:SetPoint("BOTTOMRIGHT", -12, 10)
     charInfoText:SetJustifyH("LEFT")
+    charInfoText:SetJustifyV("TOP")
+    if charInfoText.SetSpacing then charInfoText:SetSpacing(3) end
 
-    if StaticPopupDialogs and not StaticPopupDialogs["DINOQF_RESET_CHAR_PROFILE"] then
+    if StaticPopupDialogs then
         StaticPopupDialogs["DINOQF_RESET_CHAR_PROFILE"] = {
-            text = "Möchtest du alle Quests im Profil von '%s' auf 0%% zurücksetzen?",
-            button1 = "Ja, auf 0% setzen",
+            text = "Möchtest du das Profil von '%s' zurücksetzen?\n\nManuelle Häkchen & alte Zwischenstände werden gelöscht und der echte Queststand direkt neu mit Questie & dem Server abgeglichen.",
+            button1 = "Ja, zurücksetzen",
             button2 = "Abbrechen",
             OnAccept = function()
                 if ns.ResetCharProfileQuests then
@@ -4003,8 +4013,8 @@ local function buildSettingsWindow()
     end)
     bResetChar:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine("Charakter-Profil auf 0% zurücksetzen", 1, 0.82, 0)
-        GameTooltip:AddLine("Setzt alle Quests im Profil dieses Charakters auf 0% zurück, sodass nur noch ab jetzt abgeschlossene oder abgehakte Quests zählen.\n\nEinzelne Quests kannst du auch direkt per Rechtsklick zurücksetzen oder abhaken.", 1, 1, 1, true)
+        GameTooltip:AddLine("Charakter-Profil zurücksetzen & mit Questie abgleichen", 1, 0.82, 0)
+        GameTooltip:AddLine("Löscht manuelle Häkchen sowie alte Profil-Daten dieses Charakters und gleicht direkt neu mit Questie & dem Server ab.\n\nNur wenn dieser Charakter noch keine Quests abgeschlossen hat, steht der Zähler danach auf 0.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     bResetChar:SetScript("OnLeave", GameTooltip_Hide)
@@ -4021,6 +4031,7 @@ local function buildSettingsWindow()
         ns.Print(string.format("Queststand abgeglichen (%d neue Quests übernommen).", added))
     end)
 
+    applyFontSize()
     settingsFrame:Hide()
 end
 

@@ -1997,9 +1997,7 @@ local function isLockedByExclusiveChoice(q, compTable, depth)
                 if otherId ~= q.id then
                     local oq = ns.quests[otherId]
                     if oq and (oq.level or 0) >= ((q.level or 0) + 5) then
-                        local isOwnChar = ns.IsUsingCharProfile and ns.IsUsingCharProfile()
-                        local blizzDone = (not isOwnChar) and ns.IsBlizzardQuestCompleted and (ns.IsBlizzardQuestCompleted(otherId) == true)
-                        if compTable[otherId] or blizzDone then
+                        if compTable[otherId] or (ns.IsBlizzardQuestCompleted and ns.IsBlizzardQuestCompleted(otherId) == true) then
                             return true
                         end
                     end
@@ -2868,9 +2866,7 @@ function ns.ScanBagQuestItems()
             end
             if include then
                 relevantTotal = relevantTotal + 1
-                local isOwnChar = ns.IsUsingCharProfile and ns.IsUsingCharProfile()
-                local isIgnored = isOwnChar and DinoQuestfortschrittCharDB and DinoQuestfortschrittCharDB.ignoredFromSync and DinoQuestfortschrittCharDB.ignoredFromSync[qid]
-                local blizzDone = (not isIgnored) and ns.IsBlizzardQuestCompleted and (ns.IsBlizzardQuestCompleted(qid) == true)
+                local blizzDone = ns.IsBlizzardQuestCompleted and ns.IsBlizzardQuestCompleted(qid) == true
                 local isOnLog   = ns.IsBlizzardQuestOnLog and ns.IsBlizzardQuestOnLog(qid) == true
                 local isDone    = blizzDone or (comp[qid] and true or false) or (ns.IsManualQuestDone and ns.IsManualQuestDone(qid, fac))
                 if not isDone and q then
