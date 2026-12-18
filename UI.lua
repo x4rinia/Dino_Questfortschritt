@@ -6,8 +6,6 @@ local W, H = 880, 590
 local DROPS_W, DROPS_H   = 620, 470
 local DUNG_W, DUNG_H     = 640, 500
 local REPEAT_W, REPEAT_H = 690, 500
-local BOOKS_W, BOOKS_H   = 680, 500
-local CHARQ_W, CHARQ_H   = 690, 500
 local CHECK_W, CHECK_H   = 560, 485
 local COORDS_W, COORDS_H = 425, 225
 local SET_W, SET_H       = 505, 562
@@ -15,8 +13,8 @@ local BACKDROP = BackdropTemplateMixin and "BackdropTemplate" or nil
 local FONT_SIZES = { [1] = 10, [2] = 12, [3] = 14 }
 
 -- Getrennte Fenster: Hauptfenster (Erfolge), Wiederholbare Quests, Bücher, Klasse & Berufe, Dungeon-Quests, Quest prüfen, Koordinaten, Quest-Drops (optional per /dqf drops), Einstellungen
-local frame, repeatFrame, booksFrame, charQFrame, dungeonsFrame, checkFrame, coordsFrame, dropsFrame, settingsFrame
-local topBar, topBarText, topSubText, gesamtBtn, openCoordsBtn, openCharQBtn, openBooksBtn, openRepeatBtn, openDungeonsBtn, openCheckBtn, openSettingsBtn
+local frame, repeatFrame, dungeonsFrame, checkFrame, coordsFrame, dropsFrame, settingsFrame
+local topBar, topBarText, topSubText, gesamtBtn
 local fontButtons = {}
 
 -- Hauptfenster-Elemente
@@ -64,18 +62,10 @@ local repeatFilterBtns           = {}
 local repeatCountText
 
 -- Extra-Fenster: Bücherei-Quests (WoW Forever Bibliothek)
-local booksScroll, booksRowsUI   = nil, {}
-local booksRowsData              = {}
-local booksSearchTxt             = ""
-local booksFilterBtns            = {}
-local booksBar, booksBarText, booksCountText
+local BK = { W = 680, H = 500, ROW_H = 24, NUM_ROWS = 14, rowsUI = {}, rowsData = {}, searchTxt = "", filterBtns = {} }
 
 -- Extra-Fenster: Klassen- & Berufs-Quests (Mein Charakter)
-local charQScroll, charQRowsUI   = nil, {}
-local charQRowsData              = {}
-local charQSearchTxt             = ""
-local charQKindBtns, charQFilterBtns = {}, {}
-local charQBar, charQBarText, charQSubText, charQCountText
+local CQ = { W = 690, H = 500, ROW_H = 24, NUM_ROWS = 14, rowsUI = {}, rowsData = {}, searchTxt = "", kindBtns = {}, filterBtns = {} }
 
 -- Extra-Fenster: Einstellungen & Quest prüfen (inkl. Taschen-Quest-Items)
 local settingsChecks    = {}
@@ -91,8 +81,6 @@ local GLOBAL_ROW_H, GLOBAL_NUM_ROWS = 22, 15
 local DROP_ROW_H, DROP_NUM_ROWS     = 24, 14
 local DUNG_ROW_H, DUNG_NUM_ROWS     = 22, 16
 local REPEAT_ROW_H, REPEAT_NUM_ROWS = 24, 15
-local BOOKS_ROW_H, BOOKS_NUM_ROWS   = 24, 14
-local CHARQ_ROW_H, CHARQ_NUM_ROWS   = 24, 14
 local BAG_ROW_H, BAG_NUM_ROWS       = 24, 9
 
 -- ------------------------------------------------------------------ Basis-Helfer
@@ -236,11 +224,11 @@ local function applyFontSize()
         if r.mid then r.mid:SetFont(face, math.max(9, sz - 1), flags) end
         if r.right then r.right:SetFont(face, math.max(9, sz - 1), flags) end
     end
-    for _, r in ipairs(booksRowsUI) do
+    for _, r in ipairs(BK.rowsUI) do
         if r.left then r.left:SetFont(face, sz, flags) end
         if r.right then r.right:SetFont(face, math.max(9, sz - 1), flags) end
     end
-    for _, r in ipairs(charQRowsUI) do
+    for _, r in ipairs(CQ.rowsUI) do
         if r.left then r.left:SetFont(face, sz, flags) end
         if r.right then r.right:SetFont(face, math.max(9, sz - 1), flags) end
     end
@@ -269,62 +257,64 @@ local function hasNoStarterInfo(q)
     return q and not q.starterNpcId and not q.starterObjId and not q.starterItemId
 end
 
-local urlPopupFrame, urlPopupEdit, urlPopupTitle, urlPopupHint
+local urlPopup = {}
 local function showWowheadCopyPopup(q)
     if not q or not q.id then return end
     local url = string.format("https://www.wowhead.com/forever/quest=%d", q.id)
-    if not urlPopupFrame then
-        urlPopupFrame = CreateFrame("Frame", "DinoQuestfortschrittUrlPopup", UIParent, BACKDROP)
-        urlPopupFrame:SetSize(420, 122)
-        urlPopupFrame:SetPoint("CENTER", 0, 80)
-        urlPopupFrame:SetFrameStrata("FULLSCREEN_DIALOG")
-        urlPopupFrame:EnableMouse(true)
-        urlPopupFrame:SetMovable(true)
-        urlPopupFrame:SetClampedToScreen(true)
-        urlPopupFrame:RegisterForDrag("LeftButton")
-        urlPopupFrame:SetScript("OnDragStart", urlPopupFrame.StartMoving)
-        urlPopupFrame:SetScript("OnDragStop", urlPopupFrame.StopMovingOrSizing)
-        setDialogBackdrop(urlPopupFrame)
+    if not urlPopup.frame then
+        local uf = CreateFrame("Frame", "DinoQuestfortschrittUrlPopup", UIParent, BACKDROP)
+        uf:SetSize(420, 122)
+        uf:SetPoint("CENTER", 0, 80)
+        uf:SetFrameStrata("FULLSCREEN_DIALOG")
+        uf:EnableMouse(true)
+        uf:SetMovable(true)
+        uf:SetClampedToScreen(true)
+        uf:RegisterForDrag("LeftButton")
+        uf:SetScript("OnDragStart", uf.StartMoving)
+        uf:SetScript("OnDragStop", uf.StopMovingOrSizing)
+        setDialogBackdrop(uf)
         tinsert(UISpecialFrames, "DinoQuestfortschrittUrlPopup")
+        urlPopup.frame = uf
 
-        local cBtn = CreateFrame("Button", nil, urlPopupFrame, "UIPanelCloseButton")
+        local cBtn = CreateFrame("Button", nil, uf, "UIPanelCloseButton")
         cBtn:SetPoint("TOPRIGHT", -4, -4)
 
-        urlPopupTitle = urlPopupFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        urlPopupTitle:SetPoint("TOPLEFT", 16, -14)
-        urlPopupTitle:SetPoint("RIGHT", -32, 0)
-        urlPopupTitle:SetJustifyH("LEFT")
+        urlPopup.title = uf:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        urlPopup.title:SetPoint("TOPLEFT", 16, -14)
+        urlPopup.title:SetPoint("RIGHT", -32, 0)
+        urlPopup.title:SetJustifyH("LEFT")
 
-        urlPopupHint = urlPopupFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        urlPopupHint:SetPoint("TOPLEFT", 16, -32)
-        urlPopupHint:SetPoint("RIGHT", -16, 0)
-        urlPopupHint:SetJustifyH("LEFT")
+        urlPopup.hint = uf:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        urlPopup.hint:SetPoint("TOPLEFT", 16, -32)
+        urlPopup.hint:SetPoint("RIGHT", -16, 0)
+        urlPopup.hint:SetJustifyH("LEFT")
 
-        urlPopupEdit = CreateFrame("EditBox", "DinoQFUrlPopupEdit", urlPopupFrame, "InputBoxTemplate")
-        urlPopupEdit:SetSize(382, 22)
-        urlPopupEdit:SetPoint("TOPLEFT", 20, -52)
-        urlPopupEdit:SetAutoFocus(true)
-        urlPopupEdit:SetScript("OnEscapePressed", function() urlPopupFrame:Hide() end)
-        urlPopupEdit:SetScript("OnEnterPressed", function() urlPopupFrame:Hide() end)
-        urlPopupEdit:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
-        urlPopupEdit:SetScript("OnKeyUp", function(self, key)
+        local ue = CreateFrame("EditBox", "DinoQFUrlPopupEdit", uf, "InputBoxTemplate")
+        ue:SetSize(382, 22)
+        ue:SetPoint("TOPLEFT", 20, -52)
+        ue:SetAutoFocus(true)
+        ue:SetScript("OnEscapePressed", function() uf:Hide() end)
+        ue:SetScript("OnEnterPressed", function() uf:Hide() end)
+        ue:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+        ue:SetScript("OnKeyUp", function(_, key)
             if (key == "C" or key == "c") and IsControlKeyDown() then
-                urlPopupHint:SetText("|cff4cff66Kopiert! Jetzt einfach im Browser (Strg + V) einfügen.|r")
+                urlPopup.hint:SetText("|cff4cff66Kopiert! Jetzt einfach im Browser (Strg + V) einfügen.|r")
             end
         end)
+        urlPopup.edit = ue
 
-        local bCopy = makeBtn(urlPopupFrame, "Kopieren (Strg+C)", 132, 21)
+        local bCopy = makeBtn(uf, "Kopieren (Strg+C)", 132, 21)
         bCopy:SetPoint("BOTTOMLEFT", 16, 12)
         bCopy:SetScript("OnClick", function()
-            urlPopupEdit:SetFocus()
-            urlPopupEdit:HighlightText()
-            urlPopupHint:SetText("|cffffd200Markiert! Drücke jetzt Strg + C zum Kopieren.|r")
+            ue:SetFocus()
+            ue:HighlightText()
+            urlPopup.hint:SetText("|cffffd200Markiert! Drücke jetzt Strg + C zum Kopieren.|r")
         end)
 
-        local bChat = makeBtn(urlPopupFrame, "Im Chat verlinken", 132, 21)
+        local bChat = makeBtn(uf, "Im Chat verlinken", 132, 21)
         bChat:SetPoint("LEFT", bCopy, "RIGHT", 6, 0)
         bChat:SetScript("OnClick", function()
-            local u = urlPopupEdit:GetText() or ""
+            local u = ue:GetText() or ""
             if u ~= "" then
                 local eb = ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
                 if not eb and ChatEdit_ActivateChat and DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.editBox then
@@ -337,20 +327,20 @@ local function showWowheadCopyPopup(q)
                     ns.Print("Wowhead: " .. u)
                 end
             end
-            urlPopupFrame:Hide()
+            uf:Hide()
         end)
 
-        local bClose = makeBtn(urlPopupFrame, "Schließen", 88, 21)
+        local bClose = makeBtn(uf, "Schließen", 88, 21)
         bClose:SetPoint("BOTTOMRIGHT", -16, 12)
-        bClose:SetScript("OnClick", function() urlPopupFrame:Hide() end)
+        bClose:SetScript("OnClick", function() uf:Hide() end)
     end
 
-    urlPopupTitle:SetText(string.format("|cffb89cffWowhead-Link:|r [%d] %s (#%d)", q.level or 0, q.name or "Quest", q.id))
-    urlPopupHint:SetText("Drücke Strg + C zum Kopieren (oder verlinke die URL direkt im Chat):")
-    urlPopupEdit:SetText(url)
-    urlPopupFrame:Show()
-    urlPopupEdit:SetFocus()
-    urlPopupEdit:HighlightText()
+    urlPopup.title:SetText(string.format("|cffb89cffWowhead-Link:|r [%d] %s (#%d)", q.level or 0, q.name or "Quest", q.id))
+    urlPopup.hint:SetText("Drücke Strg + C zum Kopieren (oder verlinke die URL direkt im Chat):")
+    urlPopup.edit:SetText(url)
+    urlPopup.frame:Show()
+    urlPopup.edit:SetFocus()
+    urlPopup.edit:HighlightText()
 end
 
 local function insertWowheadLinkToChat(q)
@@ -2089,7 +2079,7 @@ local function buildRepeatWindow()
 end
 
 -- ------------------------------------------------------------------ Extra-Fenster: Bücherei-Quests (WoW Forever Bibliothek)
-local function showBookTooltip(owner, q, vf)
+function BK.showTooltip(owner, q, vf)
     if not q then return end
     local st = ns.GetQuestStatus and ns.GetQuestStatus(q, vf) or "incomplete"
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
@@ -2162,15 +2152,15 @@ local function showBookTooltip(owner, q, vf)
     GameTooltip:Show()
 end
 
-local function updateBooksRows()
-    if not booksScroll then return end
-    FauxScrollFrame_Update(booksScroll, #booksRowsData, BOOKS_NUM_ROWS, BOOKS_ROW_H)
-    local offset = FauxScrollFrame_GetOffset(booksScroll)
+function BK.updateRows()
+    if not BK.scroll then return end
+    FauxScrollFrame_Update(BK.scroll, #BK.rowsData, BK.NUM_ROWS, BK.ROW_H)
+    local offset = FauxScrollFrame_GetOffset(BK.scroll)
     local vf = ns.GetViewFaction()
 
-    for i = 1, BOOKS_NUM_ROWS do
-        local r = booksRowsUI[i]
-        local d = booksRowsData[i + offset]
+    for i = 1, BK.NUM_ROWS do
+        local r = BK.rowsUI[i]
+        local d = BK.rowsData[i + offset]
         if not d then
             r:Hide()
         else
@@ -2198,13 +2188,13 @@ local function updateBooksRows()
     end
 end
 
-local function refreshBooksWindow()
-    if not booksFrame or not booksFrame:IsShown() then return end
+function BK.refresh()
+    if not BK.frame or not BK.frame:IsShown() then return end
     if not ns.scannerReady then
-        wipe(booksRowsData)
-        if booksBarText then booksBarText:SetText("Datenbank wird geladen...") end
-        if booksCountText then booksCountText:SetText("") end
-        updateBooksRows()
+        wipe(BK.rowsData)
+        if BK.barText then BK.barText:SetText("Datenbank wird geladen...") end
+        if BK.countText then BK.countText:SetText("") end
+        BK.updateRows()
         return
     end
 
@@ -2213,13 +2203,13 @@ local function refreshBooksWindow()
     local isHorde = (vf == "Horde")
     local comp = ns.GetCompletionTable(vf)
     local flt = (db.ui and db.ui.booksFilter) or "missing"
-    local qNorm = ns.norm(booksSearchTxt)
+    local qNorm = ns.norm(BK.searchTxt)
 
-    for k, b in pairs(booksFilterBtns) do
+    for k, b in pairs(BK.filterBtns) do
         if k == flt then b:LockHighlight() else b:UnlockHighlight() end
     end
 
-    wipe(booksRowsData)
+    wipe(BK.rowsData)
     local totalAll, doneAll = 0, 0
 
     for i = 1, #ns.books do
@@ -2237,7 +2227,7 @@ local function refreshBooksWindow()
                     or (ns.norm(locTxt):find(qNorm, 1, true))
                     or tostring(q.id) == qNorm
                 if match then
-                    booksRowsData[#booksRowsData + 1] = {
+                    BK.rowsData[#BK.rowsData + 1] = {
                         quest   = q,
                         status  = st,
                         locText = locTxt,
@@ -2247,127 +2237,128 @@ local function refreshBooksWindow()
         end
     end
 
-    if booksBar then
-        booksBar:SetMinMaxValues(0, math.max(1, totalAll))
-        booksBar:SetValue(doneAll)
+    if BK.bar then
+        BK.bar:SetMinMaxValues(0, math.max(1, totalAll))
+        BK.bar:SetValue(doneAll)
         if doneAll >= totalAll and totalAll > 0 then
-            booksBar:SetStatusBarColor(0.18, 0.78, 0.30)
+            BK.bar:SetStatusBarColor(0.18, 0.78, 0.30)
         elseif isHorde then
-            booksBar:SetStatusBarColor(0.85, 0.22, 0.20)
+            BK.bar:SetStatusBarColor(0.85, 0.22, 0.20)
         else
-            booksBar:SetStatusBarColor(0.20, 0.52, 0.92)
+            BK.bar:SetStatusBarColor(0.20, 0.52, 0.92)
         end
     end
-    if booksBarText then
-        booksBarText:SetText(string.format("%d / %d Bücher erledigt (%s)",
+    if BK.barText then
+        BK.barText:SetText(string.format("%d / %d Bücher erledigt (%s)",
             doneAll, totalAll, ns.FormatPercent(doneAll, totalAll)))
     end
-    if booksCountText then
-        booksCountText:SetText(string.format(
+    if BK.countText then
+        BK.countText:SetText(string.format(
             "%s: |cffffffff%d|r angezeigt (Offen: |cffffaa44%d|r) · Linksklick: Fundort auf Karte · Rechtsklick: Abhaken · Strg+Klick: Wowhead",
-            ns.GetFactionLabel(vf), #booksRowsData, math.max(0, totalAll - doneAll)
+            ns.GetFactionLabel(vf), #BK.rowsData, math.max(0, totalAll - doneAll)
         ))
     end
-    updateBooksRows()
+    BK.updateRows()
 end
 
-local function buildBooksWindow()
-    if booksFrame then return end
+function BK.build()
+    if BK.frame then return end
 
-    booksFrame = CreateFrame("Frame", "DinoQuestfortschrittBooksFrame", UIParent, BACKDROP)
-    booksFrame:SetSize(BOOKS_W, BOOKS_H)
-    booksFrame:SetPoint("CENTER", 20, -10)
-    booksFrame:SetFrameStrata("FULLSCREEN_DIALOG")
-    booksFrame:EnableMouse(true)
-    booksFrame:SetMovable(true)
-    booksFrame:SetClampedToScreen(true)
-    booksFrame:RegisterForDrag("LeftButton")
-    booksFrame:SetScript("OnDragStart", booksFrame.StartMoving)
-    booksFrame:SetScript("OnDragStop", booksFrame.StopMovingOrSizing)
-    booksFrame:SetScript("OnShow", refreshBooksWindow)
-    setDialogBackdrop(booksFrame)
+    local f = CreateFrame("Frame", "DinoQuestfortschrittBooksFrame", UIParent, BACKDROP)
+    f:SetSize(BK.W, BK.H)
+    f:SetPoint("CENTER", 20, -10)
+    f:SetFrameStrata("FULLSCREEN_DIALOG")
+    f:EnableMouse(true)
+    f:SetMovable(true)
+    f:SetClampedToScreen(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", f.StartMoving)
+    f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    f:SetScript("OnShow", BK.refresh)
+    setDialogBackdrop(f)
     tinsert(UISpecialFrames, "DinoQuestfortschrittBooksFrame")
+    BK.frame = f
 
-    local closeBtn = CreateFrame("Button", nil, booksFrame, "UIPanelCloseButton")
+    local closeBtn = CreateFrame("Button", nil, f, "UIPanelCloseButton")
     closeBtn:SetPoint("TOPRIGHT", -5, -5)
 
-    local hdr = booksFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    local hdr = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     hdr:SetPoint("TOPLEFT", 18, -14)
     hdr:SetText(ns.ICON_BOOK .. " Bücherei-Quests (WoW Forever)")
 
-    local sub = booksFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    local sub = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     sub:SetPoint("TOPLEFT", 18, -33)
     sub:SetText("Büchersammlung der Bibliothek (Unterstadt / Sturmwind) · Zählen nicht für 100%-Gebiete")
 
-    local barBg = CreateFrame("Frame", nil, booksFrame, BACKDROP)
+    local barBg = CreateFrame("Frame", nil, f, BACKDROP)
     barBg:SetPoint("TOPLEFT", 16, -49)
     barBg:SetPoint("TOPRIGHT", -16, -49)
     barBg:SetHeight(20)
     setBoxBackdrop(barBg, 0.04, 0.04, 0.06, 0.90, 0.45, 0.45, 0.45)
 
-    booksBar = CreateFrame("StatusBar", nil, barBg)
-    booksBar:SetPoint("TOPLEFT", 3, -3)
-    booksBar:SetPoint("BOTTOMRIGHT", -3, 3)
-    booksBar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
-    booksBar:SetMinMaxValues(0, 1)
-    booksBar:SetValue(0)
-    addBarSheen(booksBar)
+    BK.bar = CreateFrame("StatusBar", nil, barBg)
+    BK.bar:SetPoint("TOPLEFT", 3, -3)
+    BK.bar:SetPoint("BOTTOMRIGHT", -3, 3)
+    BK.bar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+    BK.bar:SetMinMaxValues(0, 1)
+    BK.bar:SetValue(0)
+    addBarSheen(BK.bar)
 
-    booksBarText = booksBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    booksBarText:SetPoint("CENTER")
+    BK.barText = BK.bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    BK.barText:SetPoint("CENTER")
 
-    local function setBF(f)
-        DinoQuestfortschrittDB.ui.booksFilter = f
-        resetScroll(booksScroll)
-        refreshBooksWindow()
+    local function setBF(flt)
+        DinoQuestfortschrittDB.ui.booksFilter = flt
+        resetScroll(BK.scroll)
+        BK.refresh()
     end
 
-    local bMiss = makeBtn(booksFrame, "Fehlt", 72, 20)
+    local bMiss = makeBtn(f, "Fehlt", 72, 20)
     bMiss:SetPoint("TOPLEFT", 18, -75)
     bMiss:SetScript("OnClick", function() setBF("missing") end)
 
-    local bAll = makeBtn(booksFrame, "Alle", 64, 20)
+    local bAll = makeBtn(f, "Alle", 64, 20)
     bAll:SetPoint("LEFT", bMiss, "RIGHT", 4, 0)
     bAll:SetScript("OnClick", function() setBF("all") end)
 
-    local bDone = makeBtn(booksFrame, "Erledigt", 82, 20)
+    local bDone = makeBtn(f, "Erledigt", 82, 20)
     bDone:SetPoint("LEFT", bAll, "RIGHT", 4, 0)
     bDone:SetScript("OnClick", function() setBF("completed") end)
 
-    booksFilterBtns = { missing = bMiss, all = bAll, completed = bDone }
+    BK.filterBtns = { missing = bMiss, all = bAll, completed = bDone }
 
-    local sb = makeSearchBox(booksFrame, "DinoQFBooksSearch", 220, "Buch, Gebiet, #ID...", function(txt)
-        booksSearchTxt = txt
-        resetScroll(booksScroll)
-        refreshBooksWindow()
+    local sb = makeSearchBox(f, "DinoQFBooksSearch", 220, "Buch, Gebiet, #ID...", function(txt)
+        BK.searchTxt = txt
+        resetScroll(BK.scroll)
+        BK.refresh()
     end)
     sb:SetPoint("TOPRIGHT", -18, -75)
 
-    local colL = booksFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    local colL = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     colL:SetPoint("TOPLEFT", 24, -101)
     colL:SetText("Buch / Quest")
 
-    local colR = booksFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    local colR = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     colR:SetPoint("TOPRIGHT", -38, -101)
     colR:SetText("Fundort (Buch-Objekt / Bücherei)")
 
-    local box = CreateFrame("Frame", nil, booksFrame, BACKDROP)
+    local box = CreateFrame("Frame", nil, f, BACKDROP)
     box:SetPoint("TOPLEFT", 16, -115)
     box:SetPoint("BOTTOMRIGHT", -16, 34)
     setBoxBackdrop(box, 0.04, 0.04, 0.06, 0.88, 0.42, 0.42, 0.42)
 
-    booksScroll = CreateFrame("ScrollFrame", "DinoQFBooksScroll", box, "FauxScrollFrameTemplate")
-    booksScroll:SetPoint("TOPLEFT", 4, -4)
-    booksScroll:SetPoint("BOTTOMRIGHT", -24, 4)
-    booksScroll:SetScript("OnVerticalScroll", function(self, offset)
-        FauxScrollFrame_OnVerticalScroll(self, offset, BOOKS_ROW_H, updateBooksRows)
+    BK.scroll = CreateFrame("ScrollFrame", "DinoQFBooksScroll", box, "FauxScrollFrameTemplate")
+    BK.scroll:SetPoint("TOPLEFT", 4, -4)
+    BK.scroll:SetPoint("BOTTOMRIGHT", -24, 4)
+    BK.scroll:SetScript("OnVerticalScroll", function(self, offset)
+        FauxScrollFrame_OnVerticalScroll(self, offset, BK.ROW_H, BK.updateRows)
     end)
 
-    for i = 1, BOOKS_NUM_ROWS do
+    for i = 1, BK.NUM_ROWS do
         local r = CreateFrame("Button", nil, box)
-        r:SetHeight(BOOKS_ROW_H)
-        r:SetPoint("TOPLEFT", 6, -4 - (i - 1) * BOOKS_ROW_H)
-        r:SetPoint("TOPRIGHT", -26, -4 - (i - 1) * BOOKS_ROW_H)
+        r:SetHeight(BK.ROW_H)
+        r:SetPoint("TOPLEFT", 6, -4 - (i - 1) * BK.ROW_H)
+        r:SetPoint("TOPRIGHT", -26, -4 - (i - 1) * BK.ROW_H)
         r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 
         local hl = r:CreateTexture(nil, "HIGHLIGHT")
@@ -2408,25 +2399,25 @@ local function buildBooksWindow()
         end)
         r:SetScript("OnEnter", function(self)
             if self.data and self.data.quest then
-                showBookTooltip(self, self.data.quest, ns.GetViewFaction())
+                BK.showTooltip(self, self.data.quest, ns.GetViewFaction())
             end
         end)
         r:SetScript("OnLeave", GameTooltip_Hide)
 
-        booksRowsUI[i] = r
+        BK.rowsUI[i] = r
     end
 
-    booksCountText = booksFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    booksCountText:SetPoint("BOTTOMLEFT", 18, 12)
-    booksCountText:SetPoint("RIGHT", -18, 0)
-    booksCountText:SetJustifyH("LEFT")
+    BK.countText = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    BK.countText:SetPoint("BOTTOMLEFT", 18, 12)
+    BK.countText:SetPoint("RIGHT", -18, 0)
+    BK.countText:SetJustifyH("LEFT")
 
     applyFontSize()
-    booksFrame:Hide()
+    f:Hide()
 end
 
 -- ------------------------------------------------------------------ Extra-Fenster: Klassen- & Berufs-Quests (Mein Charakter)
-local function getCharQuestRightText(q)
+function CQ.getRightText(q)
     if not q then return "" end
     local zName = q.zoneName or ""
     local starter = ns.GetQuestStarterText and ns.GetQuestStarterText(q) or ""
@@ -2439,7 +2430,7 @@ local function getCharQuestRightText(q)
     return zName
 end
 
-local function showCharQuestTooltip(owner, q, profsMap)
+function CQ.showTooltip(owner, q, profsMap)
     if not q then return end
     local pf = ns.playerFaction
     local st = ns.GetQuestStatus and ns.GetQuestStatus(q, pf) or "missing"
@@ -2515,14 +2506,14 @@ local function showCharQuestTooltip(owner, q, profsMap)
     GameTooltip:Show()
 end
 
-local function updateCharQRows()
-    if not charQScroll then return end
-    FauxScrollFrame_Update(charQScroll, #charQRowsData, CHARQ_NUM_ROWS, CHARQ_ROW_H)
-    local offset = FauxScrollFrame_GetOffset(charQScroll)
+function CQ.updateRows()
+    if not CQ.scroll then return end
+    FauxScrollFrame_Update(CQ.scroll, #CQ.rowsData, CQ.NUM_ROWS, CQ.ROW_H)
+    local offset = FauxScrollFrame_GetOffset(CQ.scroll)
 
-    for i = 1, CHARQ_NUM_ROWS do
-        local r = charQRowsUI[i]
-        local d = charQRowsData[i + offset]
+    for i = 1, CQ.NUM_ROWS do
+        local r = CQ.rowsUI[i]
+        local d = CQ.rowsData[i + offset]
         if not d then
             r:Hide()
         else
@@ -2552,42 +2543,42 @@ local function updateCharQRows()
     end
 end
 
-local function refreshCharQWindow()
-    if not charQFrame or not charQFrame:IsShown() then return end
+function CQ.refresh()
+    if not CQ.frame or not CQ.frame:IsShown() then return end
     ns.UpdatePlayerInfo()
     local pf = ns.playerFaction
     local pRace = (ns.playerRaceName and ns.playerRaceName ~= "") and ns.playerRaceName or "?"
     local pClass = (ns.playerClassName and ns.playerClassName ~= "") and ns.playerClassName or "?"
     local profsTxt = ns.GetPlayerLearnedProfessionsText and ns.GetPlayerLearnedProfessionsText() or "?"
 
-    if charQSubText then
-        charQSubText:SetText(string.format("%s · %s · %s · Berufe: |cffffd100%s|r",
+    if CQ.subText then
+        CQ.subText:SetText(string.format("%s · %s · %s · Berufe: |cffffd100%s|r",
             ns.GetFactionLabel(pf), pRace, pClass, profsTxt))
     end
 
     if not ns.scannerReady then
-        wipe(charQRowsData)
-        if charQBarText then charQBarText:SetText("Datenbank wird geladen...") end
-        if charQCountText then charQCountText:SetText("") end
-        updateCharQRows()
+        wipe(CQ.rowsData)
+        if CQ.barText then CQ.barText:SetText("Datenbank wird geladen...") end
+        if CQ.countText then CQ.countText:SetText("") end
+        CQ.updateRows()
         return
     end
 
     local db = DinoQuestfortschrittDB
     local kind = (db.ui and db.ui.charQKind) or "all"
     local flt  = (db.ui and db.ui.charQFilter) or "missing"
-    local qNorm = ns.norm(charQSearchTxt)
+    local qNorm = ns.norm(CQ.searchTxt)
     local comp = ns.GetCompletionTable(pf)
     local profsMap = ns.GetPlayerProfessionsMap and ns.GetPlayerProfessionsMap() or {}
 
-    for k, b in pairs(charQKindBtns) do
+    for k, b in pairs(CQ.kindBtns) do
         if k == kind then b:LockHighlight() else b:UnlockHighlight() end
     end
-    for k, b in pairs(charQFilterBtns) do
+    for k, b in pairs(CQ.filterBtns) do
         if k == flt then b:LockHighlight() else b:UnlockHighlight() end
     end
 
-    wipe(charQRowsData)
+    wipe(CQ.rowsData)
     local totalAvail, doneAvail, totalClass, totalProf = 0, 0, 0, 0
 
     for i = 1, #(ns.charQuests or {}) do
@@ -2602,7 +2593,7 @@ local function refreshCharQWindow()
             local passKind = (kind == "all") or (q.charKind == kind)
             local passFlt = (flt == "all") or (flt == "missing" and not isDone) or (flt == "completed" and isDone)
             if passKind and passFlt then
-                local rTxt = getCharQuestRightText(q)
+                local rTxt = CQ.getRightText(q)
                 local match = (qNorm == "")
                     or (q.normName and q.normName:find(qNorm, 1, true))
                     or (q.normZone and q.normZone:find(qNorm, 1, true))
@@ -2610,7 +2601,7 @@ local function refreshCharQWindow()
                     or ns.norm(rTxt):find(qNorm, 1, true)
                     or tostring(q.id) == qNorm
                 if match then
-                    charQRowsData[#charQRowsData + 1] = {
+                    CQ.rowsData[#CQ.rowsData + 1] = {
                         quest     = q,
                         status    = st,
                         rightText = rTxt,
@@ -2620,146 +2611,147 @@ local function refreshCharQWindow()
         end
     end
 
-    if charQBar then
-        charQBar:SetMinMaxValues(0, math.max(1, totalAvail))
-        charQBar:SetValue(doneAvail)
+    if CQ.bar then
+        CQ.bar:SetMinMaxValues(0, math.max(1, totalAvail))
+        CQ.bar:SetValue(doneAvail)
         if doneAvail >= totalAvail and totalAvail > 0 then
-            charQBar:SetStatusBarColor(0.18, 0.78, 0.30)
+            CQ.bar:SetStatusBarColor(0.18, 0.78, 0.30)
         elseif pf == "Horde" then
-            charQBar:SetStatusBarColor(0.85, 0.22, 0.20)
+            CQ.bar:SetStatusBarColor(0.85, 0.22, 0.20)
         else
-            charQBar:SetStatusBarColor(0.20, 0.52, 0.92)
+            CQ.bar:SetStatusBarColor(0.20, 0.52, 0.92)
         end
     end
-    if charQBarText then
-        charQBarText:SetText(string.format("%d / %d Char-Quests erledigt (%s)",
+    if CQ.barText then
+        CQ.barText:SetText(string.format("%d / %d Char-Quests erledigt (%s)",
             doneAvail, totalAvail, ns.FormatPercent(doneAvail, totalAvail)))
     end
-    if charQCountText then
-        charQCountText:SetText(string.format(
+    if CQ.countText then
+        CQ.countText:SetText(string.format(
             "Passend für %s: |cffffffff%d|r angezeigt (Klasse: |cff66ccff%d|r · Berufe: |cffdeb887%d|r · Offen: |cffffaa44%d|r) · Klick: Karte",
-            UnitName("player") or "Char", #charQRowsData, totalClass, totalProf, math.max(0, totalAvail - doneAvail)
+            UnitName("player") or "Char", #CQ.rowsData, totalClass, totalProf, math.max(0, totalAvail - doneAvail)
         ))
     end
-    updateCharQRows()
+    CQ.updateRows()
 end
 
-local function buildCharQWindow()
-    if charQFrame then return end
+function CQ.build()
+    if CQ.frame then return end
 
-    charQFrame = CreateFrame("Frame", "DinoQuestfortschrittCharQFrame", UIParent, BACKDROP)
-    charQFrame:SetSize(CHARQ_W, CHARQ_H)
-    charQFrame:SetPoint("CENTER", 30, -15)
-    charQFrame:SetFrameStrata("FULLSCREEN_DIALOG")
-    charQFrame:EnableMouse(true)
-    charQFrame:SetMovable(true)
-    charQFrame:SetClampedToScreen(true)
-    charQFrame:RegisterForDrag("LeftButton")
-    charQFrame:SetScript("OnDragStart", charQFrame.StartMoving)
-    charQFrame:SetScript("OnDragStop", charQFrame.StopMovingOrSizing)
-    charQFrame:SetScript("OnShow", refreshCharQWindow)
-    setDialogBackdrop(charQFrame)
+    local f = CreateFrame("Frame", "DinoQuestfortschrittCharQFrame", UIParent, BACKDROP)
+    f:SetSize(CQ.W, CQ.H)
+    f:SetPoint("CENTER", 30, -15)
+    f:SetFrameStrata("FULLSCREEN_DIALOG")
+    f:EnableMouse(true)
+    f:SetMovable(true)
+    f:SetClampedToScreen(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", f.StartMoving)
+    f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    f:SetScript("OnShow", CQ.refresh)
+    setDialogBackdrop(f)
     tinsert(UISpecialFrames, "DinoQuestfortschrittCharQFrame")
+    CQ.frame = f
 
-    local closeBtn = CreateFrame("Button", nil, charQFrame, "UIPanelCloseButton")
+    local closeBtn = CreateFrame("Button", nil, f, "UIPanelCloseButton")
     closeBtn:SetPoint("TOPRIGHT", -5, -5)
 
-    local hdr = charQFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    local hdr = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     hdr:SetPoint("TOPLEFT", 18, -14)
     hdr:SetText(ns.ICON_CHARQ .. " Klassen- & Berufs-Quests (Mein Charakter)")
 
-    charQSubText = charQFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    charQSubText:SetPoint("TOPLEFT", 18, -33)
-    charQSubText:SetPoint("RIGHT", -18, 0)
-    charQSubText:SetJustifyH("LEFT")
+    CQ.subText = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    CQ.subText:SetPoint("TOPLEFT", 18, -33)
+    CQ.subText:SetPoint("RIGHT", -18, 0)
+    CQ.subText:SetJustifyH("LEFT")
 
-    local barBg = CreateFrame("Frame", nil, charQFrame, BACKDROP)
+    local barBg = CreateFrame("Frame", nil, f, BACKDROP)
     barBg:SetPoint("TOPLEFT", 16, -49)
     barBg:SetPoint("TOPRIGHT", -16, -49)
     barBg:SetHeight(20)
     setBoxBackdrop(barBg, 0.04, 0.04, 0.06, 0.90, 0.45, 0.45, 0.45)
 
-    charQBar = CreateFrame("StatusBar", nil, barBg)
-    charQBar:SetPoint("TOPLEFT", 3, -3)
-    charQBar:SetPoint("BOTTOMRIGHT", -3, 3)
-    charQBar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
-    charQBar:SetMinMaxValues(0, 1)
-    charQBar:SetValue(0)
-    addBarSheen(charQBar)
+    CQ.bar = CreateFrame("StatusBar", nil, barBg)
+    CQ.bar:SetPoint("TOPLEFT", 3, -3)
+    CQ.bar:SetPoint("BOTTOMRIGHT", -3, 3)
+    CQ.bar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+    CQ.bar:SetMinMaxValues(0, 1)
+    CQ.bar:SetValue(0)
+    addBarSheen(CQ.bar)
 
-    charQBarText = charQBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    charQBarText:SetPoint("CENTER")
+    CQ.barText = CQ.bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    CQ.barText:SetPoint("CENTER")
 
     local function setCK(k)
         DinoQuestfortschrittDB.ui.charQKind = k
-        resetScroll(charQScroll)
-        refreshCharQWindow()
+        resetScroll(CQ.scroll)
+        CQ.refresh()
     end
-    local bkAll = makeBtn(charQFrame, "Alle", 48, 20)
+    local bkAll = makeBtn(f, "Alle", 48, 20)
     bkAll:SetPoint("TOPLEFT", 18, -75)
     bkAll:SetScript("OnClick", function() setCK("all") end)
 
-    local bkCls = makeBtn(charQFrame, "Klasse", 62, 20)
+    local bkCls = makeBtn(f, "Klasse", 62, 20)
     bkCls:SetPoint("LEFT", bkAll, "RIGHT", 4, 0)
     bkCls:SetScript("OnClick", function() setCK("class") end)
 
-    local bkProf = makeBtn(charQFrame, "Berufe", 62, 20)
+    local bkProf = makeBtn(f, "Berufe", 62, 20)
     bkProf:SetPoint("LEFT", bkCls, "RIGHT", 4, 0)
     bkProf:SetScript("OnClick", function() setCK("profession") end)
 
-    charQKindBtns = { all = bkAll, class = bkCls, profession = bkProf }
+    CQ.kindBtns = { all = bkAll, class = bkCls, profession = bkProf }
 
-    local function setCF(f)
-        DinoQuestfortschrittDB.ui.charQFilter = f
-        resetScroll(charQScroll)
-        refreshCharQWindow()
+    local function setCF(flt)
+        DinoQuestfortschrittDB.ui.charQFilter = flt
+        resetScroll(CQ.scroll)
+        CQ.refresh()
     end
-    local bfMiss = makeBtn(charQFrame, "Fehlt", 56, 20)
+    local bfMiss = makeBtn(f, "Fehlt", 56, 20)
     bfMiss:SetPoint("LEFT", bkProf, "RIGHT", 12, 0)
     bfMiss:SetScript("OnClick", function() setCF("missing") end)
 
-    local bfAll = makeBtn(charQFrame, "Alle", 48, 20)
+    local bfAll = makeBtn(f, "Alle", 48, 20)
     bfAll:SetPoint("LEFT", bfMiss, "RIGHT", 4, 0)
     bfAll:SetScript("OnClick", function() setCF("all") end)
 
-    local bfDone = makeBtn(charQFrame, "Erledigt", 68, 20)
+    local bfDone = makeBtn(f, "Erledigt", 68, 20)
     bfDone:SetPoint("LEFT", bfAll, "RIGHT", 4, 0)
     bfDone:SetScript("OnClick", function() setCF("completed") end)
 
-    charQFilterBtns = { missing = bfMiss, all = bfAll, completed = bfDone }
+    CQ.filterBtns = { missing = bfMiss, all = bfAll, completed = bfDone }
 
-    local sb = makeSearchBox(charQFrame, "DinoQFCharQSearch", 205, "Quest, Beruf, Gebiet...", function(txt)
-        charQSearchTxt = txt
-        resetScroll(charQScroll)
-        refreshCharQWindow()
+    local sb = makeSearchBox(f, "DinoQFCharQSearch", 205, "Quest, Beruf, Gebiet...", function(txt)
+        CQ.searchTxt = txt
+        resetScroll(CQ.scroll)
+        CQ.refresh()
     end)
     sb:SetPoint("TOPRIGHT", -18, -75)
 
-    local colL = charQFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    local colL = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     colL:SetPoint("TOPLEFT", 24, -101)
     colL:SetText("Quest (Klasse / Beruf)")
 
-    local colR = charQFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    local colR = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     colR:SetPoint("TOPRIGHT", -38, -101)
     colR:SetText("Gebiet & Questgeber")
 
-    local box = CreateFrame("Frame", nil, charQFrame, BACKDROP)
+    local box = CreateFrame("Frame", nil, f, BACKDROP)
     box:SetPoint("TOPLEFT", 16, -115)
     box:SetPoint("BOTTOMRIGHT", -16, 34)
     setBoxBackdrop(box, 0.04, 0.04, 0.06, 0.88, 0.42, 0.42, 0.42)
 
-    charQScroll = CreateFrame("ScrollFrame", "DinoQFCharQScroll", box, "FauxScrollFrameTemplate")
-    charQScroll:SetPoint("TOPLEFT", 4, -4)
-    charQScroll:SetPoint("BOTTOMRIGHT", -24, 4)
-    charQScroll:SetScript("OnVerticalScroll", function(self, offset)
-        FauxScrollFrame_OnVerticalScroll(self, offset, CHARQ_ROW_H, updateCharQRows)
+    CQ.scroll = CreateFrame("ScrollFrame", "DinoQFCharQScroll", box, "FauxScrollFrameTemplate")
+    CQ.scroll:SetPoint("TOPLEFT", 4, -4)
+    CQ.scroll:SetPoint("BOTTOMRIGHT", -24, 4)
+    CQ.scroll:SetScript("OnVerticalScroll", function(self, offset)
+        FauxScrollFrame_OnVerticalScroll(self, offset, CQ.ROW_H, CQ.updateRows)
     end)
 
-    for i = 1, CHARQ_NUM_ROWS do
+    for i = 1, CQ.NUM_ROWS do
         local r = CreateFrame("Button", nil, box)
-        r:SetHeight(CHARQ_ROW_H)
-        r:SetPoint("TOPLEFT", 6, -4 - (i - 1) * CHARQ_ROW_H)
-        r:SetPoint("TOPRIGHT", -26, -4 - (i - 1) * CHARQ_ROW_H)
+        r:SetHeight(CQ.ROW_H)
+        r:SetPoint("TOPLEFT", 6, -4 - (i - 1) * CQ.ROW_H)
+        r:SetPoint("TOPRIGHT", -26, -4 - (i - 1) * CQ.ROW_H)
         r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 
         local hl = r:CreateTexture(nil, "HIGHLIGHT")
@@ -2800,21 +2792,21 @@ local function buildCharQWindow()
         end)
         r:SetScript("OnEnter", function(self)
             if self.data and self.data.quest then
-                showCharQuestTooltip(self, self.data.quest, ns.GetPlayerProfessionsMap and ns.GetPlayerProfessionsMap() or {})
+                CQ.showTooltip(self, self.data.quest, ns.GetPlayerProfessionsMap and ns.GetPlayerProfessionsMap() or {})
             end
         end)
         r:SetScript("OnLeave", GameTooltip_Hide)
 
-        charQRowsUI[i] = r
+        CQ.rowsUI[i] = r
     end
 
-    charQCountText = charQFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    charQCountText:SetPoint("BOTTOMLEFT", 18, 12)
-    charQCountText:SetPoint("RIGHT", -18, 0)
-    charQCountText:SetJustifyH("LEFT")
+    CQ.countText = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    CQ.countText:SetPoint("BOTTOMLEFT", 18, 12)
+    CQ.countText:SetPoint("RIGHT", -18, 0)
+    CQ.countText:SetJustifyH("LEFT")
 
     applyFontSize()
-    charQFrame:Hide()
+    f:Hide()
 end
 
 local function buildDropsWindow()
@@ -4038,8 +4030,8 @@ function ns.RefreshUI()
     end
 
     refreshRepeatWindow()
-    refreshBooksWindow()
-    refreshCharQWindow()
+    BK.refresh()
+    CQ.refresh()
     refreshDungeonsWindow()
     refreshCheckWindow()
     refreshDropsWindow()
@@ -4604,11 +4596,11 @@ local function buildMainWindow()
     rightPanels.zone    = buildZonePanel(rightHost)
 
     -- Fußleiste unten mit 7 Extra-Fenster-Buttons (Koordinaten, Klasse & Berufe, Bücher, Wiederholbare, Dungeon-Quests, Quest prüfen & Einstellungen)
-    openSettingsBtn = makeBtn(frame, ns.ICON_GEAR .. " Einstellungen", 116, 22)
+    local openSettingsBtn = makeBtn(frame, ns.ICON_GEAR .. " Einstellungen", 116, 22)
     openSettingsBtn:SetPoint("BOTTOMRIGHT", -16, 14)
     openSettingsBtn:SetScript("OnClick", function() ns.ToggleSettingsWindow() end)
 
-    openCheckBtn = makeBtn(frame, ns.CHECK_SMALL .. " Quest prüfen", 106, 22)
+    local openCheckBtn = makeBtn(frame, ns.CHECK_SMALL .. " Quest prüfen", 106, 22)
     openCheckBtn:SetPoint("RIGHT", openSettingsBtn, "LEFT", -5, 0)
     openCheckBtn:SetScript("OnClick", function() ns.ToggleCheckWindow() end)
     openCheckBtn:SetScript("OnEnter", function(self)
@@ -4619,7 +4611,7 @@ local function buildMainWindow()
     end)
     openCheckBtn:SetScript("OnLeave", GameTooltip_Hide)
 
-    openDungeonsBtn = makeBtn(frame, ns.ICON_DUNGEON .. " Dungeon-Quests", 126, 22)
+    local openDungeonsBtn = makeBtn(frame, ns.ICON_DUNGEON .. " Dungeon-Quests", 126, 22)
     openDungeonsBtn:SetPoint("RIGHT", openCheckBtn, "LEFT", -5, 0)
     openDungeonsBtn:SetScript("OnClick", function() ns.ToggleDungeonsWindow() end)
     openDungeonsBtn:SetScript("OnEnter", function(self)
@@ -4630,7 +4622,7 @@ local function buildMainWindow()
     end)
     openDungeonsBtn:SetScript("OnLeave", GameTooltip_Hide)
 
-    openRepeatBtn = makeBtn(frame, ns.ICON_REPEAT .. " Wiederholbare", 122, 22)
+    local openRepeatBtn = makeBtn(frame, ns.ICON_REPEAT .. " Wiederholbare", 122, 22)
     openRepeatBtn:SetPoint("RIGHT", openDungeonsBtn, "LEFT", -5, 0)
     openRepeatBtn:SetScript("OnClick", function() ns.ToggleRepeatWindow() end)
     openRepeatBtn:SetScript("OnEnter", function(self)
@@ -4641,7 +4633,7 @@ local function buildMainWindow()
     end)
     openRepeatBtn:SetScript("OnLeave", GameTooltip_Hide)
 
-    openBooksBtn = makeBtn(frame, ns.ICON_BOOK .. " Bücher", 80, 22)
+    local openBooksBtn = makeBtn(frame, ns.ICON_BOOK .. " Bücher", 80, 22)
     openBooksBtn:SetPoint("RIGHT", openRepeatBtn, "LEFT", -5, 0)
     openBooksBtn:SetScript("OnClick", function() ns.ToggleBooksWindow() end)
     openBooksBtn:SetScript("OnEnter", function(self)
@@ -4652,7 +4644,7 @@ local function buildMainWindow()
     end)
     openBooksBtn:SetScript("OnLeave", GameTooltip_Hide)
 
-    openCharQBtn = makeBtn(frame, ns.ICON_CHARQ .. " Klasse & Berufe", 128, 22)
+    local openCharQBtn = makeBtn(frame, ns.ICON_CHARQ .. " Klasse & Berufe", 128, 22)
     openCharQBtn:SetPoint("RIGHT", openBooksBtn, "LEFT", -5, 0)
     openCharQBtn:SetScript("OnClick", function() ns.ToggleCharQuestsWindow() end)
     openCharQBtn:SetScript("OnEnter", function(self)
@@ -4663,7 +4655,7 @@ local function buildMainWindow()
     end)
     openCharQBtn:SetScript("OnLeave", GameTooltip_Hide)
 
-    openCoordsBtn = makeBtn(frame, ns.ICON_MAP .. " Koordinaten", 106, 22)
+    local openCoordsBtn = makeBtn(frame, ns.ICON_MAP .. " Koordinaten", 106, 22)
     openCoordsBtn:SetPoint("RIGHT", openCharQBtn, "LEFT", -5, 0)
     openCoordsBtn:SetScript("OnClick", function() ns.ToggleCoordsWindow() end)
     openCoordsBtn:SetScript("OnEnter", function(self)
@@ -4682,8 +4674,8 @@ end
 function ns.IsUIShown()
     return (frame and frame:IsShown())
         or (repeatFrame and repeatFrame:IsShown())
-        or (booksFrame and booksFrame:IsShown())
-        or (charQFrame and charQFrame:IsShown())
+        or (BK.frame and BK.frame:IsShown())
+        or (CQ.frame and CQ.frame:IsShown())
         or (dungeonsFrame and dungeonsFrame:IsShown())
         or (checkFrame and checkFrame:IsShown())
         or (coordsFrame and coordsFrame:IsShown())
@@ -4748,44 +4740,44 @@ end
 
 function ns.ToggleCharQuestsWindow()
     if not DinoQuestfortschrittDB then return end
-    if not charQFrame then buildCharQWindow() end
-    if charQFrame:IsShown() then
-        charQFrame:Hide()
+    if not CQ.frame then CQ.build() end
+    if CQ.frame:IsShown() then
+        CQ.frame:Hide()
     else
-        charQFrame:Show()
-        refreshCharQWindow()
+        CQ.frame:Show()
+        CQ.refresh()
     end
 end
 
 function ns.ShowCharQuestsWindow()
     if not DinoQuestfortschrittDB then return end
-    if not charQFrame then buildCharQWindow() end
-    charQFrame:Show()
-    refreshCharQWindow()
+    if not CQ.frame then CQ.build() end
+    CQ.frame:Show()
+    CQ.refresh()
 end
 
 function ns.RefreshCharQuestsWindow()
-    if charQFrame and charQFrame:IsShown() then
-        refreshCharQWindow()
+    if CQ.frame and CQ.frame:IsShown() then
+        CQ.refresh()
     end
 end
 
 function ns.ToggleBooksWindow()
     if not DinoQuestfortschrittDB then return end
-    if not booksFrame then buildBooksWindow() end
-    if booksFrame:IsShown() then
-        booksFrame:Hide()
+    if not BK.frame then BK.build() end
+    if BK.frame:IsShown() then
+        BK.frame:Hide()
     else
-        booksFrame:Show()
-        refreshBooksWindow()
+        BK.frame:Show()
+        BK.refresh()
     end
 end
 
 function ns.ShowBooksWindow()
     if not DinoQuestfortschrittDB then return end
-    if not booksFrame then buildBooksWindow() end
-    booksFrame:Show()
-    refreshBooksWindow()
+    if not BK.frame then BK.build() end
+    BK.frame:Show()
+    BK.refresh()
 end
 
 function ns.ToggleRepeatWindow()
