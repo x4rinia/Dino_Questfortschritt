@@ -2,7 +2,7 @@
 -- Greift ausschließlich lesend auf Questie / QuestieDB zu – verändert keinerlei Questie-Dateien oder -Tabellen.
 local ADDON, ns = ...
 ns.ADDON = ADDON
-ns.VERSION = "1.16.11"
+ns.VERSION = "1.16.12"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 ns.DINO_ICON = ns.MEDIA .. "dino"
 
@@ -1206,6 +1206,9 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     elseif event == "BAG_UPDATE_DELAYED" then
         if ns.RefreshCheckWindow then
             ns.RefreshCheckWindow()
+        end
+        if ns.RefreshBooksWindow then
+            ns.RefreshBooksWindow()
         end
     elseif event == "SKILL_LINES_CHANGED" then
         if ns.InvalidateProfessionCache then ns.InvalidateProfessionCache() end

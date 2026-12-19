@@ -1248,6 +1248,33 @@ function ns.StartScanner()
                             end
                         end
 
+                        local objectives        = QueryQuest(qid, "objectives")
+                        local sourceItemId      = QueryQuest(qid, "sourceItemId")
+                        local reqSrcItems       = QueryQuest(qid, "requiredSourceItems")
+                        local bookItemIds       = {}
+                        local seenBookItem      = {}
+                        local function addBookItem(iid)
+                            if type(iid) == "number" and iid > 0 and not seenBookItem[iid] then
+                                seenBookItem[iid] = true
+                                bookItemIds[#bookItemIds + 1] = iid
+                            end
+                        end
+                        if sourceItemId and sourceItemId > 0 then
+                            addBookItem(sourceItemId)
+                        end
+                        if type(reqSrcItems) == "table" then
+                            for rIdx = 1, #reqSrcItems do addBookItem(reqSrcItems[rIdx]) end
+                        end
+                        if starterItemIds then
+                            for sIdx = 1, #starterItemIds do addBookItem(starterItemIds[sIdx]) end
+                        end
+                        if type(objectives) == "table" and type(objectives[3]) == "table" then
+                            for oIdx = 1, #objectives[3] do
+                                local itemObj = objectives[3][oIdx]
+                                addBookItem(type(itemObj) == "table" and itemObj[1] or nil)
+                            end
+                        end
+
                         local bRec = {
                             id             = qid,
                             name           = name,
@@ -1271,6 +1298,7 @@ function ns.StartScanner()
                             starterNpcId   = starterNpcId,
                             starterObjId   = starterObjId,
                             starterItemId  = starterItemIds and starterItemIds[1] or nil,
+                            bookItemIds    = (#bookItemIds > 0) and bookItemIds or nil,
                         }
                         ns.books[#ns.books + 1] = bRec
                         ns.booksById[qid] = bRec
@@ -2272,6 +2300,90 @@ function ns.GetBookLocationText(q, faction)
     return "Bücherei (" .. (vf == "Horde" and "Unterstadt" or "Sturmwind") .. ")"
 end
 
+-- Liefert den fraktionspassenden Abgabe-NPC der Bücherei (Unterstadt / Sturmwind) inkl. Kartenkoordinaten
+function ns.GetBookTurnInMapInfo(q, faction)
+    local vf = faction or (ns.GetViewFaction and ns.GetViewFaction()) or "Alliance"
+    local isHorde = (vf == "Horde")
+
+    local useMageQuarterNpc = false
+    if q then
+        if q.id and q.id >= 84394 and q.id <= 84402 then
+            useMageQuarterNpc = true
+        elseif type(q.finishedBy) == "table" and type(q.finishedBy[1]) == "table" then
+            for i = 1, #q.finishedBy[1] do
+                local nid = q.finishedBy[1][i]
+                if nid == 7825 or nid == 5497 then
+                    useMageQuarterNpc = true
+                    break
+                end
+            end
+        end
+    end
+
+    local targetNpcId = useMageQuarterNpc and (isHorde and 7825 or 5497) or (isHorde and 211022 or 211033)
+    local fallbackArea = isHorde and 1497 or 1519
+    local fallbackX = useMageQuarterNpc and (isHorde and 73.4 or 38.6) or (isHorde and 73.4 or 37.8)
+    local fallbackY = useMageQuarterNpc and (isHorde and 32.8 or 79.4) or (isHorde and 33.0 or 80.2)
+    local fallbackName = useMageQuarterNpc
+        and (isHorde and "Oran Snakewrithe" or "Jennea Cannon")
+        or (isHorde and "Owen Thadd" or "Garion Wendell")
+
+    local nName = ns.GetNpcName(targetNpcId) or fallbackName
+    local spawns = QuestieDB and QuestieDB.QueryNPCSingle and QuestieDB.QueryNPCSingle(targetNpcId, "spawns")
+    if type(spawns) == "table" then
+        -- Bevorzugt die Hauptstadt der aktuellen Fraktion (Unterstadt = 1497 / Sturmwind = 1519)
+        local capCoords = spawns[fallbackArea]
+        if type(capCoords) == "table" and capCoords[1] then
+            local uiMapId, areaId, zName, x, y, inDung = resolveOutdoorCoords(fallbackArea, capCoords[1][1], capCoords[1][2], nil)
+            if uiMapId then
+                return {
+                    uiMapId   = uiMapId,
+                    areaId    = areaId,
+                    zoneName  = zName,
+                    x         = x,
+                    y         = y,
+                    inDungeon = inDung,
+                    giverName = "Abgabe: " .. nName,
+                    npcId     = targetNpcId,
+                    kind      = "npc",
+                }
+            end
+        end
+        for sz, coords in pairs(spawns) do
+            if type(coords) == "table" and coords[1] then
+                local uiMapId, areaId, zName, x, y, inDung = resolveOutdoorCoords(sz, coords[1][1], coords[1][2], nil)
+                if uiMapId then
+                    return {
+                        uiMapId   = uiMapId,
+                        areaId    = areaId,
+                        zoneName  = zName,
+                        x         = x,
+                        y         = y,
+                        inDungeon = inDung,
+                        giverName = "Abgabe: " .. nName,
+                        npcId     = targetNpcId,
+                        kind      = "npc",
+                    }
+                end
+            end
+        end
+    end
+
+    local uiMapId, areaId, zName, x, y, inDung = resolveOutdoorCoords(fallbackArea, fallbackX, fallbackY, nil)
+    if not uiMapId then return nil end
+    return {
+        uiMapId   = uiMapId,
+        areaId    = areaId,
+        zoneName  = zName,
+        x         = x,
+        y         = y,
+        inDungeon = inDung,
+        giverName = "Abgabe: " .. nName,
+        npcId     = targetNpcId,
+        kind      = "npc",
+    }
+end
+
 -- ------------------------------------------------------------------ Charakter-Berufe & Klassen-/Berufsquest-Filter
 local profsCache = nil
 
@@ -2768,6 +2880,21 @@ local function getItemClassIdSafe(itemId)
         return classID
     end
     return nil
+end
+
+-- Schnelle Übersicht aller Gegenstände in den Taschen des Spielers ([itemId] = Gesamtanzahl)
+function ns.GetBagItemCountMap()
+    local counts = {}
+    for bag = 0, 4 do
+        local numSlots = getBagNumSlots(bag)
+        for slot = 1, numSlots do
+            local itemId, count = getBagSlotInfo(bag, slot)
+            if itemId and itemId > 0 then
+                counts[itemId] = (counts[itemId] or 0) + (count or 1)
+            end
+        end
+    end
+    return counts
 end
 
 function ns.ScanBagQuestItems()

@@ -1112,12 +1112,52 @@ local function ensureWorldMapPin()
     pin.dText = dText
 
     pin:SetScript("OnEnter", function(self)
-        if not self.info or not self.quest then return end
+        if not self.info then return end
         local inf = self.info
         local vf  = ns.GetViewFaction()
         local comp = ns.GetCompletionTable(vf)
 
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        if self.isBookTurnIn then
+            GameTooltip:AddDoubleLine(
+                "|cff33ff66Bücherei-Abgabe [B]|r",
+                inf.x and inf.y and string.format("|cff33ff66%s (%.1f, %.1f)|r", tostring(inf.zoneName or ""), inf.x, inf.y) or tostring(inf.zoneName or "")
+            )
+            GameTooltip:AddDoubleLine(
+                "Abgabe-NPC:",
+                "|cffffd100" .. tostring(inf.giverName or "-") .. "|r",
+                0.8, 0.8, 0.8
+            )
+            if self.quest then
+                local st = ns.GetQuestStatus(self.quest, vf, comp)
+                local stLabel = (st == "completed" and (ns.GREEN .. "Erledigt|r"))
+                    or (self.bookInBag and "|cff33ff66Im Inventar - bereit zur Abgabe!|r")
+                    or (st == "active" and "|cffffe066Im Log|r")
+                    or (ns.RED .. "Offen|r")
+                GameTooltip:AddLine(" ")
+                GameTooltip:AddDoubleLine(
+                    string.format("|cff999999[%d]|r |cffffffff%s|r", self.quest.level or 0, self.quest.name or "Quest"),
+                    stLabel
+                )
+            end
+            if type(self.inBagBooks) == "table" and #self.inBagBooks > 0 then
+                GameTooltip:AddLine(" ")
+                GameTooltip:AddLine(string.format("Bücher in deinen Taschen (%d):", #self.inBagBooks), 0.35, 1, 0.55)
+                for i = 1, math.min(#self.inBagBooks, 10) do
+                    local bq = self.inBagBooks[i]
+                    GameTooltip:AddLine(string.format("  |cff33ff66- [%d] %s|r", bq.level or 0, bq.name or "Buch"))
+                end
+                if #self.inBagBooks > 10 then
+                    GameTooltip:AddLine(string.format("  ... +%d weitere Bücher", #self.inBagBooks - 10), 0.7, 0.7, 0.7)
+                end
+            end
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine("Rechtsklick: Markierung [B] ausblenden", 0.75, 0.85, 1)
+            GameTooltip:Show()
+            return
+        end
+
+        if not self.quest then return end
         GameTooltip:AddDoubleLine(
             "|cffd980ffDungeon-Queststart [S]|r",
             inf.x and inf.y and string.format("|cff33ff66%s (%.1f, %.1f)|r", tostring(inf.zoneName or ""), inf.x, inf.y) or tostring(inf.zoneName or "")
@@ -1299,6 +1339,10 @@ function ns.ShowQuestStartOnMap(q, faction, preferMissingPreQuest)
         pin.y              = info.y or 50
         pin.forDungeonName = (q.catId == 9) and q.zoneName or nil
         pin.isPreQuestFor  = isPreFor
+        pin.isBookTurnIn   = nil
+        pin.bookInBag      = nil
+        pin.inBagBooks     = nil
+        if pin.dText then pin.dText:SetText("|cfff7e6ffS|r") end
         pin.active         = true
         pin:Show()
     end
@@ -1312,6 +1356,78 @@ function ns.ShowQuestStartOnMap(q, faction, preferMissingPreQuest)
         end
         ns.RefreshUI()
     end
+end
+
+-- Zeigt den Abgabe-NPC der Bücherei (Unterstadt für Horde / Sturmwind für Allianz) als [B]-Punkt auf der Weltkarte
+function ns.ShowBookTurnInOnMap(q, faction, inBag)
+    faction = faction or ns.GetViewFaction()
+    local info = ns.GetBookTurnInMapInfo and ns.GetBookTurnInMapInfo(q, faction)
+    if not info or not info.uiMapId then
+        ns.Print("Für den Bücherei-Abgabe-NPC konnte kein Kartenpunkt gefunden werden.")
+        return
+    end
+
+    if frame and frame:IsShown() then
+        frame:Hide()
+    end
+    if BK and BK.frame and BK.frame:IsShown() and not BK.frame.userMoved then
+        BK.frame:ClearAllPoints()
+        BK.frame:SetPoint("RIGHT", UIParent, "RIGHT", -20, 0)
+    end
+
+    if C_Map and C_Map.OpenWorldMap then
+        if InCombatLockdown and InCombatLockdown() then
+            ns.Print("Die Weltkarte kann während des Kampfes nicht automatisch umgeschaltet werden.")
+            return
+        end
+        C_Map.OpenWorldMap(info.uiMapId)
+    elseif WorldMapFrame then
+        if not WorldMapFrame:IsShown() then
+            if ShowUIPanel then ShowUIPanel(WorldMapFrame) else WorldMapFrame:Show() end
+        end
+        if WorldMapFrame.SetMapID then
+            WorldMapFrame:SetMapID(info.uiMapId)
+        end
+    end
+
+    local inBagList = nil
+    if ns.books and ns.GetBagItemCountMap then
+        local bagMap = ns.GetBagItemCountMap()
+        local comp = ns.GetCompletionTable and ns.GetCompletionTable(faction)
+        inBagList = {}
+        for i = 1, #ns.books do
+            local bq = ns.books[i]
+            if (bq.faction == "Both" or bq.faction == faction) and type(bq.bookItemIds) == "table" then
+                local st = ns.GetQuestStatus and ns.GetQuestStatus(bq, faction, comp) or "incomplete"
+                if not ns.IsStatusDone(st) then
+                    for k = 1, #bq.bookItemIds do
+                        if (bagMap[bq.bookItemIds[k]] or 0) > 0 then
+                            inBagList[#inBagList + 1] = bq
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local pin = ensureWorldMapPin()
+    if pin then
+        pin.quest          = q
+        pin.info           = info
+        pin.uiMapId        = info.uiMapId
+        pin.x              = info.x or 50
+        pin.y              = info.y or 50
+        pin.forDungeonName = nil
+        pin.isPreQuestFor  = nil
+        pin.isBookTurnIn   = true
+        pin.bookInBag      = inBag and true or false
+        pin.inBagBooks     = inBagList
+        if pin.dText then pin.dText:SetText("|cff33ff66B|r") end
+        pin.active         = true
+        pin:Show()
+    end
+    activePinnedQuestId = q and q.id or nil
 end
 
 -- ------------------------------------------------------------------ Extra-Fenster 3: Dungeon-Quests (sortiert + Klick zeigt Start auf Karte)
@@ -2087,9 +2203,20 @@ local function buildRepeatWindow()
 end
 
 -- ------------------------------------------------------------------ Extra-Fenster: Bücherei-Quests (WoW Forever Bibliothek)
-function BK.showTooltip(owner, q, vf)
+function ns.RefreshBooksWindow()
+    if BK and BK.frame and BK.frame:IsShown() then
+        BK.refresh()
+    end
+end
+
+function BK.showTooltip(owner, dOrQ, vf)
+    local d = (type(dOrQ) == "table" and dOrQ.quest) and dOrQ or nil
+    local q = d and d.quest or dOrQ
     if not q then return end
-    local st = ns.GetQuestStatus and ns.GetQuestStatus(q, vf) or "incomplete"
+    local st = (d and d.status) or (ns.GetQuestStatus and ns.GetQuestStatus(q, vf)) or "incomplete"
+    local isDone = ns.IsStatusDone(st)
+    local inBag = d and d.inBag or false
+    local inBagCount = (d and d.inBagCount) or 0
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
     GameTooltip:AddDoubleLine(
         string.format("[%d] %s", q.level or 0, q.name or "Quest"),
@@ -2104,6 +2231,14 @@ function BK.showTooltip(owner, q, vf)
     elseif st == "active" then stTxt, r, g, b = "Aktiv im Questlog", 1, 0.82, 0
     end
     GameTooltip:AddDoubleLine("Status:", stTxt, 0.78, 0.78, 0.78, r, g, b)
+
+    if inBag then
+        local cityShort = (vf == "Horde") and "Unterstadt" or "Sturmwind"
+        local bagLabel = string.format("Im Inventar (%dx) · Abgabe in %s!", inBagCount > 0 and inBagCount or 1, cityShort)
+        GameTooltip:AddDoubleLine("Taschen-Check:", bagLabel, 0.78, 0.78, 0.78, 0.25, 1, 0.45)
+    elseif not isDone and type(q.bookItemIds) == "table" and #q.bookItemIds > 0 then
+        GameTooltip:AddDoubleLine("Taschen-Check:", "Noch nicht im Inventar", 0.78, 0.78, 0.78, 0.6, 0.6, 0.6)
+    end
 
     local facTxt, fr, fg, fb = "Beide Fraktionen", 1, 0.85, 0.3
     if q.faction == "Horde" then
@@ -2120,11 +2255,13 @@ function BK.showTooltip(owner, q, vf)
         GameTooltip:AddDoubleLine("Typ:", "Bücherei-Meilenstein", 0.78, 0.78, 0.78, 0.75, 0.65, 1)
     end
 
-    local libCity = (vf == "Horde") and "Unterstadt (Bibliothek)" or "Sturmwind (Bibliothek)"
-    local npcName = (vf == ns.playerFaction and q.starterNpcId and ns.GetNpcName) and ns.GetNpcName(q.starterNpcId) or nil
-    if npcName then
-        GameTooltip:AddDoubleLine("Abgabe (Bücherei):", string.format("%s · %s", npcName, libCity), 0.78, 0.78, 0.78, 0.9, 0.9, 0.9)
+    local turnIn = ns.GetBookTurnInMapInfo and ns.GetBookTurnInMapInfo(q, vf) or nil
+    if turnIn then
+        local npcLbl = tostring(turnIn.giverName or ""):gsub("^Abgabe:%s*", "")
+        local coordStr = (turnIn.x and turnIn.y) and string.format("%s (%.1f, %.1f)", tostring(turnIn.zoneName or ""), turnIn.x, turnIn.y) or tostring(turnIn.zoneName or "")
+        GameTooltip:AddDoubleLine("Abgabe (Bücherei):", string.format("%s · %s", npcLbl, coordStr), 0.78, 0.78, 0.78, 0.35, 1, 0.55)
     else
+        local libCity = (vf == "Horde") and "Unterstadt (Bibliothek)" or "Sturmwind (Bibliothek)"
         GameTooltip:AddDoubleLine("Abgabe (Bücherei):", libCity, 0.78, 0.78, 0.78, 0.9, 0.9, 0.9)
     end
 
@@ -2153,7 +2290,13 @@ function BK.showTooltip(owner, q, vf)
     end
 
     GameTooltip:AddLine(" ")
-    GameTooltip:AddLine("Linksklick: Buch-Fundort / Bücherei auf der Karte zeigen", 0.35, 0.85, 1)
+    if inBag then
+        GameTooltip:AddLine("Linksklick: Abgabe-NPC (Bücherei) auf der Karte zeigen", 0.25, 1, 0.45)
+        GameTooltip:AddLine("Alt+Linksklick: Buch-Fundort auf der Karte zeigen", 0.35, 0.85, 1)
+    else
+        GameTooltip:AddLine("Linksklick: Buch-Fundort auf der Karte zeigen", 0.35, 0.85, 1)
+        GameTooltip:AddLine("Alt+Linksklick: Abgabe-NPC (Bücherei) auf der Karte zeigen", 0.25, 1, 0.45)
+    end
     GameTooltip:AddLine("Rechtsklick: Quest manuell abhaken", 0.4, 1, 0.6)
     GameTooltip:AddLine("Strg+Linksklick: Wowhead-Link (Forever) öffnen", 0.75, 0.65, 1)
     GameTooltip:AddLine("Shift-Klick: Quest in den Chat verlinken", 0.65, 0.75, 0.95)
@@ -2165,6 +2308,7 @@ function BK.updateRows()
     FauxScrollFrame_Update(BK.scroll, #BK.rowsData, BK.NUM_ROWS, BK.ROW_H)
     local offset = FauxScrollFrame_GetOffset(BK.scroll)
     local vf = ns.GetViewFaction()
+    local turnInShort = (vf == "Horde") and "UC" or "SW"
 
     for i = 1, BK.NUM_ROWS do
         local r = BK.rowsUI[i]
@@ -2178,11 +2322,20 @@ function BK.updateRows()
             local isDone = ns.IsStatusDone(d.status)
             local cross = ns.GetCrossTerritoryKind and ns.GetCrossTerritoryKind(q.zoneTerritory, vf) or nil
             local col = isDone and "|cff80e88f"
+                or (d.inBag and "|cff4dff88")
                 or (d.status == "active" and "|cffffe066")
                 or (cross == "Alliance" and "|cff9ecbff")
                 or (cross == "Horde" and "|cffffb3b3")
                 or "|cffffffff"
-            local tag = (not q.starterObjId) and " |cffb89cff[Meilenstein]|r" or ""
+            local tag = ""
+            if d.inBag and not isDone then
+                tag = tag .. string.format(" |cff33ff66[Im Inventar · Abgabe %s]|r", turnInShort)
+            elseif d.inBag then
+                tag = tag .. " |cff33ff66[Im Inventar]|r"
+            end
+            if not q.starterObjId then
+                tag = tag .. " |cffb89cff[Meilenstein]|r"
+            end
             if cross == "Alliance" then
                 tag = tag .. " |cff70b8ff[Allianz-Gebiet]|r"
             elseif cross == "Horde" then
@@ -2191,7 +2344,12 @@ function BK.updateRows()
 
             r.left:SetText(string.format("%s |cff999999[%d]|r %s%s|r%s",
                 statusIcon(d.status), q.level or 0, col, q.name or "Quest", tag))
-            r.right:SetText("|cffbbbbbb" .. (d.locText or "") .. "|r")
+            if d.inBag and not isDone then
+                r.right:SetText(string.format("|cff33ff66Abgabe: %s|r |cff888888(%s)|r",
+                    (vf == "Horde") and "Unterstadt" or "Sturmwind", d.locText or ""))
+            else
+                r.right:SetText("|cffbbbbbb" .. (d.locText or "") .. "|r")
+            end
         end
     end
 end
@@ -2212,13 +2370,18 @@ function BK.refresh()
     local comp = ns.GetCompletionTable(vf)
     local flt = (db.ui and db.ui.booksFilter) or "missing"
     local qNorm = ns.norm(BK.searchTxt)
+    local bagMap = (ns.GetBagItemCountMap and ns.GetBagItemCountMap()) or {}
+
+    if BK.turnInBtn then
+        BK.turnInBtn:SetText(isHorde and "Abgabe: Unterstadt" or "Abgabe: Sturmwind")
+    end
 
     for k, b in pairs(BK.filterBtns) do
         if k == flt then b:LockHighlight() else b:UnlockHighlight() end
     end
 
     wipe(BK.rowsData)
-    local totalAll, doneAll = 0, 0
+    local totalAll, doneAll, inBagOpenAll = 0, 0, 0
 
     for i = 1, #ns.books do
         local q = ns.books[i]
@@ -2228,22 +2391,47 @@ function BK.refresh()
             local isDone = ns.IsStatusDone(st)
             if isDone then doneAll = doneAll + 1 end
 
+            local inBagCount = 0
+            if type(q.bookItemIds) == "table" then
+                for bi = 1, #q.bookItemIds do
+                    inBagCount = inBagCount + (bagMap[q.bookItemIds[bi]] or 0)
+                end
+            end
+            local inBag = (inBagCount > 0)
+            if inBag and not isDone then
+                inBagOpenAll = inBagOpenAll + 1
+            end
+
             if (flt == "all") or (flt == "missing" and not isDone) or (flt == "completed" and isDone) then
                 local locTxt = ns.GetBookLocationText and ns.GetBookLocationText(q, vf) or ""
                 local match = (qNorm == "")
                     or (q.normName and q.normName:find(qNorm, 1, true))
                     or (ns.norm(locTxt):find(qNorm, 1, true))
+                    or (inBag and string.find("im inventar", qNorm, 1, true))
                     or tostring(q.id) == qNorm
                 if match then
                     BK.rowsData[#BK.rowsData + 1] = {
-                        quest   = q,
-                        status  = st,
-                        locText = locTxt,
+                        quest      = q,
+                        status     = st,
+                        locText    = locTxt,
+                        inBag      = inBag,
+                        inBagCount = inBagCount,
                     }
                 end
             end
         end
     end
+
+    -- Bücher, die gerade im Inventar liegen und noch abzugeben sind, ganz nach oben sortieren
+    table.sort(BK.rowsData, function(a, b)
+        local aPri = (a.inBag and not ns.IsStatusDone(a.status)) and 0 or (ns.IsStatusDone(a.status) and 2 or 1)
+        local bPri = (b.inBag and not ns.IsStatusDone(b.status)) and 0 or (ns.IsStatusDone(b.status) and 2 or 1)
+        if aPri ~= bPri then return aPri < bPri end
+        if (a.quest.level or 0) ~= (b.quest.level or 0) then
+            return (a.quest.level or 0) < (b.quest.level or 0)
+        end
+        return (a.quest.name or "") < (b.quest.name or "")
+    end)
 
     if BK.bar then
         BK.bar:SetMinMaxValues(0, math.max(1, totalAll))
@@ -2257,13 +2445,18 @@ function BK.refresh()
         end
     end
     if BK.barText then
-        BK.barText:SetText(string.format("%d / %d Bücher erledigt (%s)",
-            doneAll, totalAll, ns.FormatPercent(doneAll, totalAll)))
+        if inBagOpenAll > 0 then
+            BK.barText:SetText(string.format("%d / %d Bücher erledigt (%s) · |cff33ff66%d abgabebereit im Inventar|r",
+                doneAll, totalAll, ns.FormatPercent(doneAll, totalAll), inBagOpenAll))
+        else
+            BK.barText:SetText(string.format("%d / %d Bücher erledigt (%s)",
+                doneAll, totalAll, ns.FormatPercent(doneAll, totalAll)))
+        end
     end
     if BK.countText then
         BK.countText:SetText(string.format(
-            "%s: |cffffffff%d|r angezeigt (Offen: |cffffaa44%d|r) · Linksklick: Fundort auf Karte · Rechtsklick: Abhaken · Strg+Klick: Wowhead",
-            ns.GetFactionLabel(vf), #BK.rowsData, math.max(0, totalAll - doneAll)
+            "%s: |cffffffff%d|r angezeigt (Offen: |cffffaa44%d|r · Im Inventar: |cff33ff66%d|r) · Klick: Fundort/Abgabe · Alt+Klick: Wechsel · Rechtsklick: Abhaken",
+            ns.GetFactionLabel(vf), #BK.rowsData, math.max(0, totalAll - doneAll), inBagOpenAll
         ))
     end
     BK.updateRows()
@@ -2281,7 +2474,10 @@ function BK.build()
     f:SetClampedToScreen(true)
     f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", f.StartMoving)
-    f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    f:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        self.userMoved = true
+    end)
     f:SetScript("OnShow", BK.refresh)
     setDialogBackdrop(f)
     tinsert(UISpecialFrames, "DinoQuestfortschrittBooksFrame")
@@ -2334,6 +2530,29 @@ function BK.build()
     bDone:SetScript("OnClick", function() setBF("completed") end)
 
     BK.filterBtns = { missing = bMiss, all = bAll, completed = bDone }
+
+    BK.turnInBtn = makeBtn(f, "Abgabe: Unterstadt", 142, 20)
+    BK.turnInBtn:SetPoint("LEFT", bDone, "RIGHT", 10, 0)
+    BK.turnInBtn:SetScript("OnClick", function()
+        if ns.ShowBookTurnInOnMap then
+            ns.ShowBookTurnInOnMap(nil, ns.GetViewFaction(), false)
+        end
+    end)
+    BK.turnInBtn:SetScript("OnEnter", function(self)
+        local vf = ns.GetViewFaction()
+        local turnIn = ns.GetBookTurnInMapInfo and ns.GetBookTurnInMapInfo(nil, vf)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
+        GameTooltip:SetText("Bücherei-Abgabe auf der Weltkarte zeigen", 0.35, 1, 0.55)
+        if turnIn then
+            GameTooltip:AddLine(string.format("%s · %s (%.1f, %.1f)",
+                tostring(turnIn.giverName or "Bibliothekar"),
+                tostring(turnIn.zoneName or ""),
+                turnIn.x or 0, turnIn.y or 0), 1, 0.85, 0.25)
+        end
+        GameTooltip:AddLine("Setzt direkt einen grünen [B]-Punkt in der Hauptstadt.", 1, 1, 1)
+        GameTooltip:Show()
+    end)
+    BK.turnInBtn:SetScript("OnLeave", GameTooltip_Hide)
 
     local sb = makeSearchBox(f, "DinoQFBooksSearch", 220, "Buch, Gebiet, #ID...", function(txt)
         BK.searchTxt = txt
@@ -2402,12 +2621,17 @@ function BK.build()
             elseif btn == "RightButton" then
                 ns.ToggleManualQuestDone(q.id, vf, q.name)
             else
-                ns.ShowQuestStartOnMap(q, vf, false)
+                local wantTurnIn = (self.data.inBag and not IsAltKeyDown()) or ((not self.data.inBag) and IsAltKeyDown())
+                if wantTurnIn and ns.ShowBookTurnInOnMap then
+                    ns.ShowBookTurnInOnMap(q, vf, self.data.inBag)
+                else
+                    ns.ShowQuestStartOnMap(q, vf, false)
+                end
             end
         end)
         r:SetScript("OnEnter", function(self)
             if self.data and self.data.quest then
-                BK.showTooltip(self, self.data.quest, ns.GetViewFaction())
+                BK.showTooltip(self, self.data, ns.GetViewFaction())
             end
         end)
         r:SetScript("OnLeave", GameTooltip_Hide)
@@ -2655,7 +2879,10 @@ function CQ.build()
     f:SetClampedToScreen(true)
     f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", f.StartMoving)
-    f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    f:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        self.userMoved = true
+    end)
     f:SetScript("OnShow", CQ.refresh)
     setDialogBackdrop(f)
     tinsert(UISpecialFrames, "DinoQuestfortschrittCharQFrame")
